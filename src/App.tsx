@@ -107,12 +107,18 @@ function Mark() {
 }
 
 function Ring({ frac, tone }: { frac: number; tone: 'blue' | 'amber' | 'crimson' | 'mint' }) {
+  const f = Math.max(0, Math.min(1, frac));
   const r = 9;
   const c = 2 * Math.PI * r;
+  // inner pie: a 7px-wide stroke on a 3.5px radius sweeps a solid radial cooldown wedge
+  const pr = 3.5;
+  const pc = 2 * Math.PI * pr;
   return (
-    <svg className={`ring tone-${tone}`} viewBox="0 0 24 24" width="22" height="22" aria-hidden>
+    <svg className={`ring tone-${tone} ${f >= 1 ? 'full' : ''}`} viewBox="0 0 24 24" width="22" height="22" aria-hidden>
+      <circle cx="12" cy="12" r="10.5" className="well" />
+      <circle cx="12" cy="12" r={pr} className="pie" strokeDasharray={`${pc * f} ${pc}`} transform="rotate(-90 12 12)" />
       <circle cx="12" cy="12" r={r} className="track" />
-      <circle cx="12" cy="12" r={r} className="fill" strokeDasharray={`${c * frac} ${c}`} transform="rotate(-90 12 12)" />
+      <circle cx="12" cy="12" r={r} className="fill" strokeDasharray={`${c * f} ${c}`} transform="rotate(-90 12 12)" />
     </svg>
   );
 }
@@ -776,7 +782,7 @@ export default function App() {
       <footer className="dock">
         <div className={`slot-a ${hud.pierce ? 'pierce' : ''}`}>
           <Ring frac={1 - hud.fireCd / TUNING.fireInterval} tone={hud.pierce ? 'amber' : 'blue'} />
-          <span className="an">{hud.pierce ? 'RAILSHOT · PIERCE' : 'RAILSHOT'}</span>
+          <span className="an w-rail">{hud.pierce ? 'RAILSHOT · PIERCE' : 'RAILSHOT'}</span>
           <kbd>LMB</kbd>
           <kbd>SPC</kbd>
         </div>
@@ -785,14 +791,14 @@ export default function App() {
           onPointerDown={queueAbility('smoke')}
         >
           <Ring frac={1 - hud.smokeCd / TUNING.smokeCooldown} tone={hud.lockOnYou > 0 ? 'crimson' : 'mint'} />
-          <span className="an">{hud.lockOnYou > 0 ? 'LOCKED · SMOKE' : 'SMOKE VEIL'}</span>
+          <span className="an w-smoke">{hud.lockOnYou > 0 ? 'LOCKED · SMOKE' : 'SMOKE VEIL'}</span>
           <span className="cd">{smokeReady ? 'RDY' : hud.smokeCd.toFixed(1)}</span>
           <kbd>RMB</kbd>
           <kbd>Q</kbd>
         </button>
         <button className={`slot-a ${flashReady ? 'ready' : ''}`} onPointerDown={queueAbility('flash')}>
           <Ring frac={1 - hud.flashCd / TUNING.flashCooldown} tone="blue" />
-          <span className="an">ARC FLASH</span>
+          <span className="an w-flash">ARC FLASH</span>
           <span className="cd">{flashReady ? 'RDY' : hud.flashCd.toFixed(1)}</span>
           <kbd>SHF</kbd>
           <kbd>E</kbd>
@@ -823,7 +829,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v1.1 · 60HZ</div>
+        <div className="dev">v2.0 · 60HZ</div>
       </footer>
     </div>
   );

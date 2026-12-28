@@ -662,12 +662,17 @@ describe('css anti-slop hygiene', () => {
       expect(css.toLowerCase()).toContain(hex);
   });
 
-  it('has square corners, no glow shadows, no blur, no purple', () => {
+  it('has square corners, no coloured glow shadows, no blur, no purple', () => {
     const radii = [...css.matchAll(/border-radius:\s*([^;]+);/g)].map((m) => m[1].trim());
     for (const r of radii) expect(r).toMatch(/^[0-2]px$/);
-    const shadows = [...css.matchAll(/(?:box|text)-shadow:\s*([^;]+);/g)].map((m) => m[1]);
-    // only hard inset rules (zero blur) are allowed
-    for (const s of shadows) expect(s).toMatch(/^inset\s+-?\d+(px)?\s+-?\d+(px)?\s+0\s/);
+    const decl = (re: RegExp) => [...css.matchAll(re)].flatMap((m) => m[1].split(/,(?![^(]*\))/).map((x) => x.trim()));
+    const vars = Object.fromEntries([...css.matchAll(/(--[a-z-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+    const shadows = decl(/(?:box|text)-shadow:\s*([^;]+);/g).map((s) => s.replace(/var\((--[a-z-]+)\)/g, (v, n: string) => vars[n] ?? v));
+    expect(shadows.length).toBeGreaterThan(0);
+    // allowed: hard inset rules (zero blur) and neutral black studio depth drops; never a coloured glow
+    const hardInset = /^inset\s+-?\d+(px)?\s+-?\d+(px)?\s+0(px)?\s/;
+    const neutralDepth = /^0\s+\d+px\s+\d+px\s+rgba\(0,\s*0,\s*0,\s*0?\.\d+\)$/;
+    for (const s of shadows) expect(hardInset.test(s) || neutralDepth.test(s), s).toBe(true);
     expect(css).not.toMatch(/backdrop-filter|filter:\s*blur|drop-shadow/);
     expect(css.toLowerCase()).not.toMatch(/#(8b5cf6|a855f7|7c3aed|6d28d9|9333ea|c084fc|6366f1|818cf8)/);
     expect(css).not.toMatch(/rgba?\(\s*(1[2-9]\d|2\d\d)\s*,\s*\d{1,2}\s*,\s*2[0-5]\d/); // magenta/purple rgba
@@ -678,5 +683,8 @@ describe('css anti-slop hygiene', () => {
     expect(css).toMatch(/grid-template-rows:\s*44px minmax\(0, 1fr\) 36px/);
     // a wide live dock label must never stretch the cabinet beyond 100vw
     expect(css).toMatch(/\.cab\s*{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+    // live label swaps (RAILSHOT · PIERCE, LOCKED · SMOKE) sit in fixed-width boxes so the dock never drifts
+    expect(css).toMatch(/\.slot-a\s*{[^}]*flex-shrink:\s*0/);
+    for (const cls of ['w-rail', 'w-smoke', 'w-flash']) expect(css).toMatch(new RegExp(`\\.slot-a \\.an\\.${cls}\\s*{\\s*width:\\s*\\d+px`));
   });
 });
