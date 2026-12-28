@@ -13,7 +13,7 @@ import {
   raycast,
 } from './arena';
 import { ACT_NAMES, TUNING } from './engine';
-import type { Enemy, GameEvent, GameState, Vec } from './types';
+import type { Act, Enemy, GameEvent, GameState, Vec } from './types';
 
 export const PALETTE = {
   carbon: '#0A0D12',
@@ -49,6 +49,45 @@ interface Particle {
   text: string;
 }
 
+/** Floating tactical telemetry popup at the point of action. */
+export interface Callout {
+  text: string;
+  color: string;
+  x: number;
+  y: number;
+  life: number;
+  max: number;
+}
+
+export const CALLOUT_LIFE = 0.7;
+/** Hard cap so a busy Clutch Overtime never buries the arena in text. */
+export const CALLOUT_CAP = 4;
+const CALLOUT_RISE = 26;
+const CALLOUT_ROW = 18;
+
+/**
+ * Queue a callout, nudging it up a row if it would sit on top of a live one
+ * and dropping the oldest once the cap is reached. Pure on the array, so it
+ * is unit-tested without a canvas.
+ */
+export function pushCallout(list: Callout[], text: string, color: string, x: number, y: number): Callout[] {
+  let cy = Math.max(48, y);
+  for (let guard = 0; guard < CALLOUT_CAP; guard++) {
+    const clash = list.some((c) => Math.abs(c.x - x) < 130 && Math.abs(c.y - cy) < CALLOUT_ROW);
+    if (!clash) break;
+    cy -= CALLOUT_ROW;
+  }
+  cy = Math.max(48, cy);
+  const next = [...list, { text, color, x, y: cy, life: CALLOUT_LIFE, max: CALLOUT_LIFE }];
+  return next.length > CALLOUT_CAP ? next.slice(next.length - CALLOUT_CAP) : next;
+}
+
+interface ActTick {
+  act: Act;
+  life: number;
+  max: number;
+}
+
 interface Banner {
   title: string;
   sub: string;
@@ -78,6 +117,8 @@ export class Renderer {
   private staticLayer: HTMLCanvasElement | null = null;
   private particles: Particle[] = [];
   private banner: Banner | null = null;
+  private callouts: Callout[] = [];
+  private actTick: ActTick | null = null;
   private shake = 0;
   private whiteout = 0;
   private beatPulse = 0;
@@ -116,6 +157,8 @@ export class Renderer {
   clearFx(): void {
     this.particles = [];
     this.banner = null;
+    this.callouts = [];
+    this.actTick = null;
     this.shake = 0;
   }
 
@@ -140,6 +183,10 @@ export class Renderer {
 
   private text(x: number, y: number, text: string, color: string, size = 11, life = 0.8): void {
     this.particles.push({ kind: 'text', x, y, vx: 0, vy: -38, x2: 0, y2: 0, life, max: life, color, size, text });
+  }
+
+  private callout(x: number, y: number, text: string, color: string): void {
+    this.callouts = pushCallout(this.callouts, text, color, x, y);
   }
 
   consume(events: ReadonlyArray<GameEvent>): void {
@@ -180,15 +227,15 @@ export class Renderer {
           break;
         case 'crack':
           this.spark(ev.pos.x, ev.pos.y, 0, Math.PI * 2, 12, C.amber, 260);
-          this.text(ev.pos.x, ev.pos.y - 22, 'SHIELD CRACKED', C.amber, 10, 0.9);
+          this.callout(ev.pos.x, ev.pos.y - 30, 'SHIELD CRACKED ×2', C.amber);
           break;
         case 'jamCancel':
           this.ring(ev.pos.x, ev.pos.y, 34, C.blue, 0.45);
-          this.text(ev.pos.x, ev.pos.y - 22, 'JAM CUT', C.blue, 10, 0.9);
+          this.callout(ev.pos.x, ev.pos.y - 30, `JAM CUT +${ev.points}`, C.chalk);
           break;
         case 'lockBroken':
           this.ring(ev.pos.x, ev.pos.y, 30, C.mint, 0.5);
-          this.text(ev.pos.x, ev.pos.y - 22, 'LOCK BROKEN', C.mint, 10, 1);
+          this.callout(ev.pos.x, ev.pos.y - 30, `LOCK BROKEN +${ev.points}`, C.mint);
           break;
         case 'sniperFire':
           this.particles.push({ kind: 'beam', x: ev.a.x, y: ev.a.y, vx: 0, vy: 0, x2: ev.b.x, y2: ev.b.y, life: 0.2, max: 0.2, color: C.crimson, size: 4, text: '' });
@@ -220,10 +267,11 @@ export class Renderer {
           break;
         case 'core':
           this.ring(ev.pos.x, ev.pos.y, 60, C.amber, 0.5);
-          this.text(ev.pos.x, ev.pos.y - 24, '+500 // OVERDRIVE', C.amber, 11, 1);
+          this.text(ev.pos.x, ev.pos.y + 34, `+${TUNING.coreBonus}`, C.amber, 11, 0.7);
+          this.callout(ev.pos.x, ev.pos.y - 32, 'OVERDRIVE // CD RESET', C.amber);
           break;
         case 'act':
-          this.showBanner(`ACT ${ROMAN[ev.act]}`, ACT_NAMES[ev.act], ev.act === 3 ? C.crimson : C.chalk, 1.6);
+          this.actTick = { act: ev.act, life: 2.4, max: 2.4 };
           break;
         case 'heartbeat':
           this.beatPulse = 1;
@@ -415,6 +463,7 @@ export class Renderer {
     this.drawTraces(s);
     this.drawPulses(s);
     this.drawParticles(dt);
+    this.drawCallouts(dt);
     this.drawMinimap(s);
     this.drawOverlays(s, view, dt);
   }
@@ -919,6 +968,83 @@ export class Renderer {
     this.particles = alive.length > 600 ? alive.slice(-600) : alive;
   }
 
+  private drawCallouts(dt: number): void {
+    const C = PALETTE;
+    const g = this.ctx;
+    const alive: Callout[] = [];
+    g.font = `700 11px ${MONO}`;
+    g.textBaseline = 'middle';
+    g.textAlign = 'left';
+    for (const c of this.callouts) {
+      c.life -= dt;
+      if (c.life <= 0) continue;
+      alive.push(c);
+      const p = 1 - c.life / c.max;
+      const ease = 1 - (1 - p) * (1 - p);
+      const a = Math.min(1, p / 0.1) * Math.min(1, c.life / c.max / 0.4);
+      const w = Math.ceil(g.measureText(c.text).width) + 16;
+      const h = 18;
+      // keep the plate fully inside the arena frame
+      const x = Math.max(8, Math.min(WORLD.w - 8 - w, c.x - w / 2));
+      const y = Math.max(36, c.y - ease * CALLOUT_RISE);
+      g.fillStyle = rgba(C.carbon, 0.82 * a);
+      g.fillRect(x, y - h / 2, w, h);
+      g.fillStyle = rgba(c.color, a);
+      g.fillRect(x, y - h / 2, 2, h);
+      g.fillText(c.text, x + 9, y + 0.5);
+    }
+    g.textBaseline = 'alphabetic';
+    this.callouts = alive;
+  }
+
+  private drawActTick(dt: number): void {
+    const t = this.actTick;
+    if (!t) return;
+    t.life -= dt;
+    if (t.life <= 0) {
+      this.actTick = null;
+      return;
+    }
+    const C = PALETTE;
+    const g = this.ctx;
+    const age = t.max - t.life;
+    const a = Math.min(1, age / 0.15, t.life / 0.5);
+    const color = t.act === 3 ? C.crimson : C.chalk;
+    const label = `ACT ${ROMAN[t.act]} · ${ACT_NAMES[t.act]}`;
+    // hairline sweeps across the top edge, then the label plate settles in
+    const sweep = Math.min(1, age / 0.35);
+    g.fillStyle = rgba(color, 0.85 * a);
+    g.fillRect(WORLD.w / 2 - (WORLD.w / 2) * sweep, 0, WORLD.w * sweep, 2);
+    g.font = `600 11px ${MONO}`;
+    const tw = Math.ceil(g.measureText(label).width);
+    const pw = tw + 40;
+    const px = WORLD.w / 2 - pw / 2;
+    g.fillStyle = rgba(C.carbon, 0.9 * a);
+    g.fillRect(px, 2, pw, 22);
+    g.strokeStyle = rgba(color, 0.5 * a);
+    g.lineWidth = 1;
+    g.beginPath();
+    // architectural ticks on both flanks
+    for (let i = 0; i < 6; i++) {
+      const len = i === 0 ? 8 : 4;
+      g.moveTo(px - 6 - i * 7 + 0.5, 2);
+      g.lineTo(px - 6 - i * 7 + 0.5, 2 + len);
+      g.moveTo(px + pw + 6 + i * 7 - 0.5, 2);
+      g.lineTo(px + pw + 6 + i * 7 - 0.5, 2 + len);
+    }
+    g.moveTo(px + 0.5, 2);
+    g.lineTo(px + 0.5, 24);
+    g.moveTo(px + pw - 0.5, 2);
+    g.lineTo(px + pw - 0.5, 24);
+    g.stroke();
+    g.fillStyle = rgba(color, a);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(label, WORLD.w / 2, 13.5);
+    g.textAlign = 'left';
+    g.textBaseline = 'alphabetic';
+  }
+
   private drawMinimap(s: GameState): void {
     const C = PALETTE;
     const g = this.ctx;
@@ -977,6 +1103,7 @@ export class Renderer {
       g.fillStyle = rgba(C.chalk, this.whiteout * 0.5);
       g.fillRect(0, 0, WORLD.w, WORLD.h);
     }
+    this.drawActTick(dt);
     if (!view.attract && s.t < 1.4 && s.phase === 'playing') {
       const a = Math.min(1, (1.4 - s.t) / 0.4);
       this.drawBannerText('DROP IN', `${s.config.mode === 'daily' ? 'DAILY SEED' : 'OPEN PLAY'} // ${s.config.seedLabel} // HOLD 3 RELAYS FOR 60.0s`, C.chalk, a);

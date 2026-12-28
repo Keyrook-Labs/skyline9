@@ -72,6 +72,8 @@ kbd {
 .cab {
   display: grid;
   grid-template-rows: 44px minmax(0, 1fr) 36px;
+  /* never let a wide dock label (LOCKED · SMOKE IT) widen the cabinet past the viewport */
+  grid-template-columns: minmax(0, 1fr);
   width: 100vw;
   height: 100vh;
   overflow: hidden;
@@ -81,7 +83,7 @@ kbd {
 
 .bar {
   display: grid;
-  grid-template-columns: 196px 172px 200px 116px 124px 112px minmax(0, 1fr);
+  grid-template-columns: 168px 150px 174px 112px 108px 150px 92px minmax(0, 1fr);
   border-bottom: 1px solid var(--line);
   background: var(--carbon);
   transition: border-color 0.2s;
@@ -118,6 +120,10 @@ kbd {
 }
 .score .v { font-size: 17px; font-weight: 700; }
 .combo .v { font-size: 17px; font-weight: 700; display: flex; align-items: baseline; gap: 6px; }
+.pace .v { font-size: 12px; font-weight: 700; color: var(--chalk); transition: color 0.2s; }
+.pace.hot .v { color: var(--amber); }
+.pace.top .v { color: var(--mint); }
+.pace.hot .k { color: var(--amber); }
 .mult { font-style: normal; font-size: 11px; color: var(--dim); }
 .mult.m2 { color: var(--chalk); }
 .mult.m3,
@@ -384,12 +390,12 @@ kbd {
 
 /* ------------------------------------------------------------- dock */
 
-.dock { display: flex; align-items: stretch; border-top: 1px solid var(--line); background: var(--carbon); font-family: var(--mono); }
+.dock { display: flex; align-items: stretch; min-width: 0; overflow: hidden; border-top: 1px solid var(--line); background: var(--carbon); font-family: var(--mono); }
 .slot-a {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: 7px;
+  padding: 0 11px;
   border-right: 1px solid var(--line);
   font-size: 11px;
 }
@@ -408,19 +414,19 @@ kbd {
 .ring.tone-crimson .fill { stroke: var(--crimson); }
 .ring.tone-mint .fill { stroke: var(--mint); }
 
-.od { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-right: 1px solid var(--line); }
+.od { display: flex; align-items: center; gap: 8px; padding: 0 10px; border-right: 1px solid var(--line); }
 .od .k { font-size: 9px; letter-spacing: 0.16em; color: var(--faint); }
-.od .meter { display: block; width: 64px; height: 4px; background: var(--line); }
+.od .meter { display: block; width: 56px; height: 4px; background: var(--line); }
 .od .meter i { display: block; height: 100%; background: var(--amber); }
 .od.on .k { color: var(--amber); }
 
 .spacer { flex: 1; }
-.tog { display: flex; white-space: nowrap; align-items: center; gap: 6px; padding: 0 10px; border-left: 1px solid var(--line); font-size: 10px; font-weight: 600; letter-spacing: 0.1em; color: var(--dim); }
+.tog { display: flex; white-space: nowrap; align-items: center; gap: 6px; padding: 0 8px; border-left: 1px solid var(--line); font-size: 10px; font-weight: 600; letter-spacing: 0.1em; color: var(--dim); }
 .tog:hover { color: var(--chalk); }
 .tog.on { color: var(--mint); }
 .led { width: 6px; height: 6px; background: var(--faint); }
 .led.on { background: var(--mint); }
-.dev { display: flex; align-items: center; padding: 0 12px; border-left: 1px solid var(--line); font-size: 9px; letter-spacing: 0.1em; color: var(--faint); white-space: nowrap; }
+.dev { display: flex; align-items: center; min-width: 0; overflow: hidden; flex-shrink: 1; padding: 0 12px; border-left: 1px solid var(--line); font-size: 9px; letter-spacing: 0.1em; color: var(--faint); white-space: nowrap; }
 .is-kiosk .dev { display: none; }
 
 @keyframes blink {

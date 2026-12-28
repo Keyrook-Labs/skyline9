@@ -26,6 +26,8 @@ You pilot an Interceptor Drone and defend three Sky-Relay beacons (ALPHA, CENTER
 - **Shield Breacher** (armoured kite): its front shield deflects railshots. Flank it, or flash it to crack the shield and score 2× crits.
 - **Overclock Core** (bonus drop): +500 points, both cooldowns refreshed, and 3 s of Overdrive.
 
+Counter-plays pop short tactical callouts at the point of action: `LOCK BROKEN +250`, `SHIELD CRACKED ×2`, `JAM CUT +200` and `OVERDRIVE // CD RESET`. They fade over 0.7 s, and no more than four show at once. A Next-Rank Pace cell in the telemetry bar counts down to the next rank (`NEXT: S 22,000`) and then to the booth #1 score, and it turns amber in the last 15 seconds so the crowd can follow the chase.
+
 Kills chain a combo up to ×4. At ×3 the railshot pierces, and a multi-kill triggers a 28 ms hit-stop. The match runs in three acts: Opening Contact, Mid-Round Split and Clutch Overtime, with a heartbeat for the last 10 seconds. Survivors earn a Relay Integrity Bonus, a Zero-Breach Perfect Hold medal and a rank from S+ to C.
 
 Booth features:
@@ -44,7 +46,8 @@ Booth features:
 - `renderer.ts`: a DPR-scaled Canvas 2D renderer with a cached blueprint layer, narrowing sniper telegraphs, smoke clouds, directional sparks, event-sized screen shake and a tactical minimap.
 - `audio.ts`: a WebAudio synth that starts only after a user gesture and can be muted. It covers the railshot transient, a band-passed smoke hiss, the flash sweep, a sniper-lock hum, pentatonic combo chimes and the clutch heartbeat. It never uses speech synthesis.
 - `scorecard.ts` and `leaderboard.ts`: an offscreen 1200×630 PNG card, and a localStorage Top-10 partitioned by seed with deterministic booth rivals.
-- **41 Vitest tests** cover PRNG determinism, ray-wall and ray-smoke occlusion, sniper locks broken by smoke, shield deflection and flash cracks, jammer drain and cancel, combo tiers and piercing, the 60 s win condition and early loss, leaderboard sorting and partitions, autopilot decisions, and a CSS hygiene check (palette tokens present, no radius above 2 px, no glow, no blur).
+- **50 Vitest tests** cover PRNG determinism, ray-wall and ray-smoke occlusion, sniper locks broken by smoke, shield deflection and flash cracks, jammer drain and cancel, tactical bonuses, combo tiers and piercing, the 60 s win condition and early loss, the Next-Rank Pace ladder, callout capping and stacking, score card layout (every text run inside the 1200×630 frame, no overlaps, all data present), leaderboard sorting and partitions, autopilot decisions, and a CSS hygiene check (palette tokens present, no radius above 2 px, no glow, no blur).
+- **Browser QA:** a headless Chrome session (`--mute-audio`) driven over the DevTools Protocol clicks the drop-in prompt, checks that the timer counts down from 60.0 s and the audio context unlocks only after the gesture, plays a full match with real WASD, left-click railshots, `Q` and `E`, then saves a tag and exports the score card. The run logged 0 console errors and 0 uncaught exceptions, and the export produced a valid 1200×630 PNG blob.
 
 ## Challenges we ran into
 

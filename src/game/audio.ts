@@ -15,6 +15,11 @@ export class ArcadeAudio {
   private lastShot = 0;
   enabled = true;
 
+  /** 'locked' until the first user gesture creates the AudioContext. */
+  get state(): AudioContextState | 'locked' {
+    return this.ctx ? this.ctx.state : 'locked';
+  }
+
   /** Call from a click / keydown handler. Safe to call repeatedly. */
   unlock(): void {
     if (this.ctx) {

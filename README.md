@@ -8,6 +8,8 @@ All names, units, shapes and sounds are original. The project uses no third-part
 
 ![Attract mode at 1280×800](docs_dev/screenshot-attract.png)
 
+![Live gameplay at 1280×800: piercing railshot, Smoke Veil, a confused sniper's search beam, a LOCK BROKEN +250 callout and the ACT II tick strip](docs_dev/screenshot-gameplay.png)
+
 ![Match Report](docs_dev/screenshot-results.png)
 
 ## Run it
@@ -16,19 +18,20 @@ All names, units, shapes and sounds are original. The project uses no third-part
 npm install
 npm run dev          # http://localhost:5173
 npm run typecheck    # tsc --strict, no emit
-npm test             # Vitest: 41 headless engine / arena / leaderboard / CSS tests
+npm test             # Vitest: 50 headless engine / arena / leaderboard / score card / CSS tests
 npm run build        # typecheck + production bundle in dist/
 npm run build:pages  # static GitHub Pages bundle in docs/ (+ docs/.nojekyll)
 ```
 
 The `docs/` bundle uses relative paths (`--base=./`), so it works from GitHub Pages, from a USB stick, or from any static file server on the booth PC.
 
-Two URL hooks help with screenshots and demos:
+Three URL hooks help with screenshots, demos and QA:
 
 | URL | Effect |
 | --- | --- |
 | `?warm=30` | Fast-forwards the attract-mode demo bot by 30 simulated seconds before the first frame. |
 | `?preview=results` | Plays a full Daily Seed match with the bot and opens the Match Report card. |
+| `?qa` | Exposes a read-only `window.__SKYLINE9_QA__()` state probe (screen, timer, player, hostiles, stats, audio state) for headless browser QA. It never writes to the simulation. |
 
 ## Controls
 
@@ -60,6 +63,19 @@ On the Match Report screen, type a 3-character tag, press `Enter` to save it, an
 
 **Combo.** Each kill extends a 2.6 s combo window. The multiplier is ×2 at 5 kills, ×3 at 10 and ×4 at 20. From ×3 up, and during Overdrive, the railshot pierces every hostile on its line. A railshot that kills two or more hostiles freezes the simulation for a 28 ms hit-stop.
 
+**Tactical callouts.** Counter-plays pop a short monospace callout at the point of action. It rises and fades over 0.7 s, and at most four are on screen at once:
+
+| Play | Callout | Effect |
+| --- | --- | --- |
+| Smoke Veil breaks a sniper lock | `LOCK BROKEN +250` | +250 flat bonus |
+| Arc Flash cracks a Shield Breacher | `SHIELD CRACKED ×2` | shield gone, 2× crit damage for 3.5 s |
+| Arc Flash cuts an EMP Jammer tether | `JAM CUT +200` | +200 flat bonus |
+| Overclock Core pickup | `OVERDRIVE // CD RESET` | +500, cooldowns refreshed, 3 s Overdrive |
+
+Act changes show as a thin tick strip along the top edge of the arena (`ACT II · MID-ROUND SPLIT`, `ACT III · CLUTCH OVERTIME`), so they never cover the play space.
+
+**Next-Rank Pace.** The telemetry bar shows the next score target and the points still needed: `NEXT: A 15,000`, then `NEXT: S 22,000`, then `NEXT: S+ 30,000`, then the current booth #1 score, and finally `BOOTH #1 PACE`. In the last 15 seconds the cell turns amber, so the queue behind the player can follow the chase.
+
 **Tempo.** The match runs in three acts: Opening Contact (0–20 s), Mid-Round Split (20–45 s) and Clutch Overtime (45–60 s). Spawn gaps tighten in each act. In the last 10 seconds a heartbeat pulse plays and the arena edges pulse crimson.
 
 **Ending.** The match ends early if all three relays are breached. If you survive the full 60.0 s you get:
@@ -74,7 +90,7 @@ On the Match Report screen, type a 3-character tag, press `Enter` to save it, an
 
 Press `K` to turn on Kiosk Mode. It hides the dev footer, and after 20 s without input on the Match Report (or mid-match, if the player walks away) it returns to attract mode. In attract mode the deterministic demo bot plays live behind the title, so the screen is never static. Press `F` for fullscreen. Audio only starts after the first click or key press, and the demo bot is always silent.
 
-The Match Report shows score, rank, relays held, sniper locks broken with smoke, breachers cracked with flash, jams cut, peak combo, accuracy and time. It also offers **EXPORT CARD PNG**, which renders a 1200×630 broadcast stat card on an offscreen canvas and downloads `skyline9-scorecard.png`. Players can post it, and the booth can print it or put it behind a QR code.
+The Match Report shows score, rank, relays held, sniper locks broken with smoke, breachers cracked with flash, jams cut, peak combo, accuracy and time. It also offers **EXPORT CARD PNG**, which renders a 1200×630 broadcast stat card on an offscreen canvas (Daily Seed, date, rank badge, pilot tag, final score and eight tactical stats) and downloads `skyline9-scorecard.png` through a `blob:` URL. Text that would overflow its column steps down in size, and a unit test checks that every text run stays inside the card frame without overlaps, even with worst-case values. Players can post it, and the booth can print it or put it behind a QR code.
 
 ## Architecture
 
@@ -89,7 +105,7 @@ src/
     audio.ts        WebAudio synth (gesture-gated, mutable): railshot, smoke hiss, flash sweep, lock hum, combo chimes, heartbeat
     scorecard.ts    Pure card model + offscreen-canvas PNG exporter
     leaderboard.ts  localStorage Top-10 per seed partition + deterministic booth rivals
-    engine.test.ts  41 Vitest tests
+    engine.test.ts  50 Vitest tests
   App.tsx           44 px telemetry bar, canvas stage, attract overlay, Match Report, 36 px ability dock
   styles.css        Cabinet chrome (palette tokens, hairlines, square corners)
 ```
@@ -101,7 +117,7 @@ Runtime dependencies: `react`, `react-dom`, `lucide-react` (four 14 px dock icon
 ## Submission kit
 
 - [`docs_dev/ARCHITECTURE.svg`](docs_dev/ARCHITECTURE.svg): module diagram
-- `docs_dev/screenshot-attract.png`, `docs_dev/screenshot-results.png`: 1280×800 headless Chrome captures
+- `docs_dev/screenshot-attract.png`, `docs_dev/screenshot-gameplay.png`, `docs_dev/screenshot-results.png`: 1280×800 headless Chrome captures (the gameplay frame comes from a real mouse + keyboard session driven over the Chrome DevTools Protocol)
 - [`docs_dev/METHODOLOGY.md`](docs_dev/METHODOLOGY.md): design rationale, determinism, occlusion math, game feel
 - [`docs_dev/DEMO_SCRIPT.md`](docs_dev/DEMO_SCRIPT.md): beat sheet for a demo video under 3 minutes
 - [`docs_dev/DEVPOST_SUBMISSION.md`](docs_dev/DEVPOST_SUBMISSION.md): ready-to-paste Devpost fields

@@ -14,7 +14,7 @@ Recording setup: 1280×800 browser window or fullscreen (`F`), with SFX on. Capt
 | 1:50–2:10 | Clutch Overtime: red timer, crimson vignette, heartbeat audio. Survive to 00.0. | "The last 15 seconds are Clutch Overtime. The heartbeat starts at ten." |
 | 2:10–2:25 | Match Report: S+/S rank, Zero-Breach Perfect Hold, locks broken and breachers cracked. Type `C9A`, press Enter, and the tag is highlighted on the Top 10. Click EXPORT CARD PNG and show the downloaded card. | "You get a full breakdown, a three-letter tag on the booth board, and a score card PNG to post." |
 | 2:25–2:35 | Press `K` and walk away. After 20 s the cabinet returns to attract (speed this part up). | "Kiosk Mode returns to the demo on its own, so booth staff never have to touch it." |
-| 2:35–2:40 | Terminal: `npm test` shows 41 passed, plus a frame of the architecture diagram. | "The engine is deterministic and headless, with 41 tests. Built for Sky's The Limit." |
+| 2:35–2:40 | Terminal: `npm test` shows 50 passed, plus a frame of the architecture diagram. | "The engine is deterministic and headless, with 50 tests. Built for Sky's The Limit." |
 
 ## Shot checklist
 

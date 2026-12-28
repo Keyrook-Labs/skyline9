@@ -22,6 +22,7 @@ import {
   createGame,
   idleInput,
   makeConfig,
+  paceTarget,
   rankFor,
   simulate,
   spawnEnemy,
@@ -39,7 +40,9 @@ import {
   type BoardEntry,
 } from './leaderboard';
 import { dailySeed, hashString, mulberry32 } from './prng';
-import { buildCardModel } from './scorecard';
+import { CALLOUT_CAP, CALLOUT_LIFE, pushCallout, type Callout } from './renderer';
+import { CARD_H, CARD_SAFE, CARD_W, buildCardModel, drawScorecard, type CardContext } from './scorecard';
+import type { MatchResult } from './types';
 import type { GameState, InputFrame, Vec } from './types';
 
 const cfg = (seed = 1234) => makeConfig({ seed, seedLabel: 'TEST', mode: 'open' });
@@ -190,6 +193,9 @@ describe('sniper locks and smoke veil', () => {
     expect(sn.confused).toBeGreaterThan(0);
     expect(s.events.some((e) => e.type === 'lockBroken')).toBe(true);
     expect(s.player.smokeCd).toBeCloseTo(TUNING.smokeCooldown, 1);
+    expect(s.score).toBe(TUNING.lockBreakBonus);
+    const ev = s.events.find((e) => e.type === 'lockBroken');
+    expect(ev && ev.type === 'lockBroken' && ev.points).toBe(250);
     run(s, 100);
     expect(s.stats.playerHits).toBe(0);
   });
@@ -257,6 +263,9 @@ describe('shield breachers and arc flash', () => {
     step(s, aimAt(s, j.pos, { flash: true }));
     expect(j.channeling).toBe(false);
     expect(s.stats.jammersCancelled).toBe(1);
+    expect(s.score).toBe(TUNING.jamCutBonus);
+    const cut = s.events.find((e) => e.type === 'jamCancel');
+    expect(cut && cut.type === 'jamCancel' && cut.points).toBe(200);
     const stunned = relay.integrity;
     run(s, 30);
     expect(relay.integrity).toBe(stunned);
@@ -337,6 +346,53 @@ describe('scoring, combo and overdrive', () => {
     expect(rankFor(15000)).toBe('A');
     expect(rankFor(22000)).toBe('S');
     expect(rankFor(30000)).toBe('S+');
+  });
+});
+
+describe('next-rank pace indicator', () => {
+  it('walks the ladder A → S → S+ → booth #1', () => {
+    expect(paceTarget(0, 34000).label).toBe('NEXT: A 15,000');
+    expect(paceTarget(14999, 34000).toGo).toBe(1);
+    expect(paceTarget(15000, 34000).label).toBe('NEXT: S 22,000');
+    expect(paceTarget(22000, 34000).label).toBe('NEXT: S+ 30,000');
+    expect(paceTarget(30000, 34210).label).toBe('NEXT: #1 34,210');
+    const top = paceTarget(34210, 34210);
+    expect(top.label).toBe('BOOTH #1 PACE');
+    expect(top.onTop).toBe(true);
+    expect(top.target).toBeNull();
+    // a weak board never hides the S+ goal, and an empty board ends at #1 pace
+    expect(paceTarget(25000, 12000).label).toBe('NEXT: S+ 30,000');
+    expect(paceTarget(31000).label).toBe('BOOTH #1 PACE');
+  });
+
+  it('every pace label fits the 15-character telemetry cell (boards up to 99,999)', () => {
+    for (const sc of [0, 15000, 22000, 30000, 99998]) expect(paceTarget(sc, 99999).label.length).toBeLessThanOrEqual(15);
+  });
+});
+
+describe('spectator-pop tactical callouts', () => {
+  it('caps concurrent callouts and keeps the newest', () => {
+    let list: Callout[] = [];
+    for (let i = 0; i < 9; i++) list = pushCallout(list, `C${i}`, '#fff', 200 + i * 300, 400);
+    expect(list.length).toBe(CALLOUT_CAP);
+    expect(list[list.length - 1].text).toBe('C8');
+    expect(list.every((c) => c.life === CALLOUT_LIFE && c.max === 0.7)).toBe(true);
+  });
+
+  it('stacks overlapping callouts instead of drawing them on top of each other', () => {
+    let list: Callout[] = [];
+    list = pushCallout(list, 'LOCK BROKEN +250', '#fff', 640, 300);
+    list = pushCallout(list, 'JAM CUT +200', '#fff', 660, 305);
+    expect(Math.abs(list[0].y - list[1].y)).toBeGreaterThanOrEqual(18);
+    // never pushed into the act-tick strip at the top of the arena
+    list = pushCallout([], 'OVERDRIVE // CD RESET', '#fff', 640, -50);
+    expect(list[0].y).toBeGreaterThanOrEqual(48);
+  });
+
+  it('a real match surfaces callout-worthy events', () => {
+    const s = simulate(cfg(5), botInput);
+    const st = s.result!.stats;
+    expect(st.locksBroken + st.breachersCracked + st.jammersCancelled + st.coresGrabbed).toBeGreaterThan(0);
   });
 });
 
@@ -476,6 +532,126 @@ describe('booth leaderboard', () => {
   });
 });
 
+// ------------------------------------------------------------ score card
+
+/** Records the card's draw calls; measures text at a conservative 0.62em per glyph. */
+function recordingContext(): { g: CardContext; rects: Array<[number, number, number, number]> } {
+  const rects: Array<[number, number, number, number]> = [];
+  const state = { font: '10px x' };
+  const noop = () => undefined;
+  const g = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    get font() {
+      return state.font;
+    },
+    set font(v: string) {
+      state.font = v;
+    },
+    fillRect: (x: number, y: number, w: number, h: number) => void rects.push([x, y, w, h]),
+    strokeRect: (x: number, y: number, w: number, h: number) => void rects.push([x, y, w, h]),
+    beginPath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    stroke: noop,
+    fillText: noop,
+    measureText: (t: string) => ({ width: [...t].length * Number(/(\d+)px/.exec(state.font)![1]) * 0.62 }) as TextMetrics,
+  } as unknown as CardContext;
+  return { g, rects };
+}
+
+const worstCase = (): MatchResult => ({
+  score: 999999,
+  baseScore: 994499,
+  integrityBonus: 3000,
+  perfectHoldBonus: 2500,
+  rank: 'S+',
+  survived: true,
+  perfectHold: false,
+  timeSurvived: 60,
+  relaysHeld: 3,
+  totalIntegrity: 300,
+  accuracy: 1,
+  stats: {
+    shots: 999,
+    hits: 999,
+    kills: 999,
+    killsByKind: { rusher: 600, sniper: 200, jammer: 100, breacher: 99 },
+    locksBroken: 99,
+    breachersCracked: 99,
+    jammersCancelled: 99,
+    peakCombo: 999,
+    coresGrabbed: 3,
+    breaches: 0,
+    playerHits: 0,
+    multiKills: 40,
+  },
+  seedLabel: 'D1231-FFFF',
+  mode: 'daily',
+});
+
+describe('booth score card PNG layout', () => {
+  const layout = (r: MatchResult, tag: string) => {
+    const { g, rects } = recordingContext();
+    const model = buildCardModel(r, tag);
+    return { model, rects, ...drawScorecard(g, model, '2026-03-18') };
+  };
+
+  it('is a 1200×630 card whose background fills the full canvas', () => {
+    const { width, height, rects } = layout(worstCase(), 'WWW');
+    expect([width, height]).toEqual([1200, 630]);
+    expect([CARD_W, CARD_H]).toEqual([1200, 630]);
+    expect(rects[0]).toEqual([0, 0, 1200, 630]);
+  });
+
+  it('keeps every text run inside the safe frame with zero clipping, even worst-case data', () => {
+    for (const [r, tag] of [[worstCase(), 'WWW'], [{ ...worstCase(), survived: false, rank: 'C', score: 0 } as MatchResult, '---']] as const) {
+      const { texts } = layout(r, tag);
+      for (const t of texts) {
+        expect(t.x, t.id).toBeGreaterThanOrEqual(CARD_SAFE.x);
+        expect(t.y, t.id).toBeGreaterThanOrEqual(CARD_SAFE.y);
+        expect(t.x + t.w, t.id).toBeLessThanOrEqual(CARD_SAFE.x + CARD_SAFE.w);
+        expect(t.y + t.h, t.id).toBeLessThanOrEqual(CARD_SAFE.y + CARD_SAFE.h);
+        expect(t.size, t.id).toBeGreaterThanOrEqual(9);
+      }
+    }
+  });
+
+  it('never overlaps two text runs', () => {
+    const { texts } = layout(worstCase(), 'WWW');
+    for (let i = 0; i < texts.length; i++)
+      for (let j = i + 1; j < texts.length; j++) {
+        const a = texts[i];
+        const b = texts[j];
+        const overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+        expect(overlap, `${a.id} × ${b.id}`).toBe(false);
+      }
+  });
+
+  it('carries the Daily Seed, rank badge, tag, score and all tactical stats', () => {
+    const { texts, model } = layout(worstCase(), 'C9A');
+    const byId = Object.fromEntries(texts.map((t) => [t.id, t.text]));
+    expect(byId.seed).toContain('DAILY SEED D1231-FFFF');
+    expect(byId.seed).toContain('2026-03-18');
+    expect(byId.rank).toBe('S+');
+    expect(byId.rankLabel).toBe('BOOTH RANK');
+    expect(byId.tag).toBe('C9A');
+    expect(byId.score).toBe('999999');
+    expect(byId.headline).toBe('RELAYS HELD // CLUTCH SURVIVED');
+    expect(model.stats.length).toBe(8);
+    model.stats.forEach((st, i) => {
+      expect(byId[`stat${i}.label`]).toBe(st.label);
+      expect(byId[`stat${i}.value`]).toBe(st.value);
+    });
+    expect(byId['stat4.label']).toBe('LOCKS BROKEN // SMOKE');
+    expect(byId['stat4.value']).toBe('99');
+    expect(byId['stat2.value']).toBe('100%');
+  });
+});
+
 // ------------------------------------------------------ CSS hygiene check
 
 describe('css anti-slop hygiene', () => {
@@ -500,5 +676,7 @@ describe('css anti-slop hygiene', () => {
   it('locks the cabinet to the viewport with no scrollbars', () => {
     expect(css).toMatch(/html,\s*body,\s*#root\s*{[^}]*overflow:\s*hidden/);
     expect(css).toMatch(/grid-template-rows:\s*44px minmax\(0, 1fr\) 36px/);
+    // a wide live dock label must never stretch the cabinet beyond 100vw
+    expect(css).toMatch(/\.cab\s*{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
   });
 });

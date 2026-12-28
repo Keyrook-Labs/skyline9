@@ -8,8 +8,10 @@ import {
   TUNING,
   botInput,
   createGame,
+  formatPoints,
   isPiercing,
   makeConfig,
+  paceTarget,
   step,
 } from './game/engine';
 import {
@@ -282,7 +284,10 @@ export default function App() {
 
   const exportCard = useCallback(() => {
     const r = gameRef.current.result;
-    if (r) void downloadScorecard(buildCardModel(r, tagRef.current));
+    if (!r) return;
+    downloadScorecard(buildCardModel(r, tagRef.current)).catch((err: unknown) => {
+      console.warn('[skyline9] score card export failed', err);
+    });
   }, []);
 
   const toggleFullscreen = useCallback(() => {
@@ -295,6 +300,30 @@ export default function App() {
       audioRef.current.setEnabled(!on);
       return !on;
     });
+  }, []);
+
+  // ?qa exposes a read-only state probe for headless browser QA (never mutates the sim).
+  useEffect(() => {
+    if (!params.has('qa')) return;
+    const w = window as unknown as Record<string, unknown>;
+    w.__SKYLINE9_QA__ = () => {
+      const s = gameRef.current;
+      return {
+        screen: screenRef.current,
+        audio: audioRef.current.state,
+        t: s.t,
+        score: s.score,
+        player: { ...s.player.pos, smokeCd: s.player.smokeCd, flashCd: s.player.flashCd, suppressed: s.player.suppressed },
+        enemies: s.enemies.map((e) => ({ kind: e.kind, x: e.pos.x, y: e.pos.y, lock: e.lock, lockTarget: e.lockTarget, channeling: e.channeling, shield: e.shield, confused: e.confused })),
+        smokes: s.smokes.length,
+        traces: s.traces.length,
+        stats: { ...s.stats },
+        relays: s.relays.map((r) => r.integrity),
+      };
+    };
+    return () => {
+      delete w.__SKYLINE9_QA__;
+    };
   }, []);
 
   useEffect(() => {
@@ -514,6 +543,9 @@ export default function App() {
   const smokeReady = hud.smokeCd <= 0;
   const flashReady = hud.flashCd <= 0;
   const projected = result ? projectedPosition(store, partition, result.score) : 0;
+  const boothBest = board[0]?.score ?? 0;
+  const pace = paceTarget(hud.score, boothBest);
+  const paceHot = screen === 'playing' && hud.remaining <= 15;
 
   return (
     <div className={`cab ${kiosk ? 'is-kiosk' : ''} ${clutch ? 'is-clutch' : ''}`}>
@@ -540,6 +572,10 @@ export default function App() {
         <div className="cell kv score">
           <span className="k">SCORE</span>
           <span className="v">{formatScore(hud.score)}</span>
+        </div>
+        <div className={`cell kv pace ${pace.onTop ? 'top' : ''} ${paceHot ? 'hot' : ''}`} aria-live="off">
+          <span className="k">{pace.onTop ? 'RANK PACE' : `TO GO ${formatPoints(pace.toGo)}`}</span>
+          <span className="v">{pace.label}</span>
         </div>
         <div className="cell kv combo">
           <span className="k">COMBO</span>
@@ -749,7 +785,7 @@ export default function App() {
           onPointerDown={queueAbility('smoke')}
         >
           <Ring frac={1 - hud.smokeCd / TUNING.smokeCooldown} tone={hud.lockOnYou > 0 ? 'crimson' : 'mint'} />
-          <span className="an">{hud.lockOnYou > 0 ? 'LOCKED · SMOKE IT' : 'SMOKE VEIL'}</span>
+          <span className="an">{hud.lockOnYou > 0 ? 'LOCKED · SMOKE' : 'SMOKE VEIL'}</span>
           <span className="cd">{smokeReady ? 'RDY' : hud.smokeCd.toFixed(1)}</span>
           <kbd>RMB</kbd>
           <kbd>Q</kbd>
@@ -787,7 +823,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v1.0 · 60HZ</div>
+        <div className="dev">v1.1 · 60HZ</div>
       </footer>
     </div>
   );

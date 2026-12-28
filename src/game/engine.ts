@@ -79,6 +79,9 @@ export const TUNING = {
   coreTtl: 7,
   perfectHoldBonus: 2500,
   integrityBonusPerPoint: 10,
+  /** Flat tactical bonuses: reward the counter-play, not just the kill. */
+  lockBreakBonus: 250,
+  jamCutBonus: 200,
 } as const;
 
 export const KILL_POINTS: Record<EnemyKind, number> = { rusher: 100, sniper: 250, jammer: 200, breacher: 300 };
@@ -122,6 +125,36 @@ export const RANK_THRESHOLDS: ReadonlyArray<[Rank, number]> = [
 export function rankFor(score: number): Rank {
   for (const [rank, min] of RANK_THRESHOLDS) if (score >= min) return rank;
   return 'C';
+}
+
+export interface PaceTarget {
+  /** Telemetry-bar text, e.g. `NEXT: S 22,000` or `BOOTH #1 PACE`. */
+  label: string;
+  /** Score that must be reached next, or null once the player is on #1 pace. */
+  target: number | null;
+  /** Points still needed (0 when on #1 pace). */
+  toGo: number;
+  onTop: boolean;
+}
+
+const PACE_LADDER: ReadonlyArray<[Rank, number]> = [
+  ['A', 15000],
+  ['S', 22000],
+  ['S+', 30000],
+];
+
+export const formatPoints = (n: number): string => Math.max(0, Math.round(n)).toLocaleString('en-US');
+
+/**
+ * Next-Rank Pace Indicator: A → S → S+ → the current booth #1 score.
+ * `boothBest` is the top score on the seed's board (0 if empty).
+ */
+export function paceTarget(score: number, boothBest = 0): PaceTarget {
+  for (const [rank, min] of PACE_LADDER)
+    if (score < min) return { label: `NEXT: ${rank} ${formatPoints(min)}`, target: min, toGo: min - score, onTop: false };
+  if (score < boothBest)
+    return { label: `NEXT: #1 ${formatPoints(boothBest)}`, target: boothBest, toGo: boothBest - score, onTop: false };
+  return { label: 'BOOTH #1 PACE', target: null, toGo: 0, onTop: true };
 }
 
 // ---------------------------------------------------------------- schedule
@@ -515,7 +548,8 @@ function fireFlash(s: GameState): void {
       e.channeling = false;
       e.channelDelay = 0.8;
       s.stats.jammersCancelled += 1;
-      s.events.push({ type: 'jamCancel', pos: { ...e.pos } });
+      s.score += TUNING.jamCutBonus;
+      s.events.push({ type: 'jamCancel', pos: { ...e.pos }, points: TUNING.jamCutBonus });
     }
     if (e.kind === 'breacher') {
       if (e.shield) {
@@ -582,7 +616,8 @@ function checkLockOcclusion(s: GameState, e: Enemy): boolean {
     e.confused = TUNING.sniperConfuse;
     e.sniperCd = 0.8;
     s.stats.locksBroken += 1;
-    s.events.push({ type: 'lockBroken', pos: { ...e.pos } });
+    s.score += TUNING.lockBreakBonus;
+    s.events.push({ type: 'lockBroken', pos: { ...e.pos }, points: TUNING.lockBreakBonus });
     return true;
   }
   return false;

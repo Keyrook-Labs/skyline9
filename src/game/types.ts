@@ -174,9 +174,9 @@ export type GameEvent =
   | { type: 'flash'; pos: Vec; angle: number; affected: number }
   | { type: 'stun'; pos: Vec }
   | { type: 'crack'; pos: Vec }
-  | { type: 'jamCancel'; pos: Vec }
+  | { type: 'jamCancel'; pos: Vec; points: number }
   | { type: 'lockStart'; pos: Vec }
-  | { type: 'lockBroken'; pos: Vec }
+  | { type: 'lockBroken'; pos: Vec; points: number }
   | { type: 'sniperFire'; a: Vec; b: Vec; target: 'player' | 'relay' }
   | { type: 'playerHit'; pos: Vec }
   | { type: 'relayHit'; relay: number; amount: number }
