@@ -3,6 +3,7 @@ import type { KeyboardEvent as RKeyboardEvent, PointerEvent as RPointerEvent, Re
 import { Check, Gamepad2, Hand, Keyboard, Maximize, Volume2, VolumeX } from 'lucide-react';
 import { wallsClear } from './game/arena';
 import { ArcadeAudio } from './game/audio';
+import { attractKeyStarts, boothFlag, dialInitials, resultsKey, type DialMove } from './game/booth';
 import { challengePartition, challengeSeed, challengeUrl, runCode } from './game/challenge';
 import {
   ACT_NAMES,
@@ -22,13 +23,14 @@ import {
   DEFAULT_EVENT_LABEL,
   OPEN_PARTITION,
   browserStore,
+  ladderPartition,
   loadBoard,
   projectedPosition,
   sanitizeEventLabel,
   saveEntry,
   type BoardEntry,
 } from './game/leaderboard';
-import { padAimPoint, padStep, pickPad, releasedButtons, type PadButtons, type PadFrame } from './game/gamepad';
+import { padAimPoint, padStep, pickPad, releasedButtons, releasedMenu, type PadFrame } from './game/gamepad';
 import {
   EVENT_LABELS,
   TICK_BAND,
@@ -42,15 +44,36 @@ import {
   type ReadoutTone,
 } from './game/telemetry';
 import { dailySeed, freshSeed, openSeedLabel, type DailySeed } from './game/prng';
+import {
+  ROMAN,
+  buildMatchCard,
+  debriefStats,
+  downloadMatchCard,
+  formatScore,
+  rankTone,
+  resultSummary,
+  type MatchCardModel,
+} from './game/matchCard';
 import { Renderer } from './game/renderer';
-import { buildCardModel, downloadScorecard, formatScore, rankTone } from './game/scorecard';
 import type { GameEvent, GameState, InputFrame, MatchResult, TelemetryEvent, TelemetrySample, Vec } from './game/types';
 
 type Screen = 'attract' | 'playing' | 'results';
 type PlayMode = 'daily' | 'open' | 'challenge';
 
 const IDLE_MS = 20_000;
-const ROMAN = ['', 'I', 'II', 'III'];
+const DIAL_MOVES: readonly DialMove[] = ['up', 'down', 'left', 'right'];
+
+/** Initials being entered on the Match Report. */
+interface Entry {
+  tag: string;
+  cursor: number;
+  /** Enter was pressed to start typing, so R is an initial instead of a rematch. */
+  armed: boolean;
+  /** Dialled on a D-pad or tapped: deliberate, so leaving the report locks them. */
+  dialled: boolean;
+}
+
+const BLANK_ENTRY: Entry = { tag: '', cursor: 0, armed: false, dialled: false };
 
 interface Hud {
   remaining: number;
@@ -97,10 +120,15 @@ const eventLabel = sanitizeEventLabel(params.get('event'));
 const challenge = challengeSeed(params.get('seed'));
 /** The seeded mode the cabinet boots into: the linked challenge, else today's Daily Seed. */
 const HOME_MODE: PlayMode = challenge ? 'challenge' : 'daily';
+/** `?booth=1`: unattended cabinet with the broadcast attract layout and Kiosk Mode on. */
+const boothMode = typeof window !== 'undefined' && boothFlag(window.location.search);
+/** `?event=` value carried into shared links; the default label is left out. */
+const linkEvent = eventLabel === DEFAULT_EVENT_LABEL ? null : eventLabel;
 
+/** Event ladder key: this event's label plus the seed the mode plays. */
 function partitionFor(mode: PlayMode, daily: DailySeed): string {
-  if (mode === 'challenge' && challenge) return challengePartition(challenge.code);
-  return mode === 'daily' ? daily.label : OPEN_PARTITION;
+  const seed = mode === 'challenge' && challenge ? challengePartition(challenge.code) : mode === 'daily' ? daily.label : OPEN_PARTITION;
+  return ladderPartition(eventLabel, seed);
 }
 
 function runFor(mode: PlayMode, daily: DailySeed): { seed: number; label: string } {
@@ -136,13 +164,15 @@ const idlePad = (): PadFrame => ({
   aim: { x: 0, y: 0 },
   buttons: releasedButtons(),
   pressed: releasedButtons(),
+  menu: releasedMenu(),
+  menuPressed: releasedMenu(),
   active: false,
 });
 
-function pollPad(prev: PadButtons): { frame: PadFrame; connected: boolean } {
+function pollPad(prev: PadFrame): { frame: PadFrame; connected: boolean } {
   const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : null;
   const pad = pickPad(pads);
-  return { frame: padStep(prev, pad), connected: pad !== null };
+  return { frame: padStep(prev.buttons, pad, prev.menu), connected: pad !== null };
 }
 
 function warm(s: GameState, seconds: number): GameState {
@@ -340,19 +370,49 @@ function Telemetry({ timeline }: { timeline: TelemetrySample[] }) {
   );
 }
 
-function Board({ entries, highlight, title }: { entries: BoardEntry[]; highlight?: number; title: ReactNode }) {
+/** Local Event Ladder: always five rows, open slots included. `pending` previews an unlocked run in place. */
+function Ladder({
+  entries,
+  pending,
+  highlight,
+  status,
+  sub,
+}: {
+  entries: BoardEntry[];
+  pending?: { position: number; tag: string; score: number; rank: BoardEntry['rank'] };
+  highlight?: number;
+  status?: ReactNode;
+  sub: string;
+}) {
+  const rows: Array<Pick<BoardEntry, 'tag' | 'score' | 'rank'>> = [...entries];
+  if (pending) rows.splice(pending.position - 1, 0, pending);
   return (
     <div className="board">
-      <div className="board-h">{title}</div>
+      <div className="board-h">
+        <span>BOOTH TOP 5</span>
+        <span className="dim">{status}</span>
+      </div>
+      <div className="board-sub">{sub}</div>
       <ol>
-        {entries.map((e, i) => (
-          <li key={`${e.tag}-${e.at}-${i}`} className={highlight === i + 1 ? 'me' : e.rival ? 'rival' : ''}>
-            <span className="pos">{String(i + 1).padStart(2, '0')}</span>
-            <span className="tag">{e.tag}</span>
-            <span className="sc">{formatScore(e.score)}</span>
-            <span className={`rk tone-${rankTone(e.rank)}`}>{e.rank}</span>
-          </li>
-        ))}
+        {Array.from({ length: BOARD_SIZE }, (_, i) => {
+          const e = rows[i];
+          const pos = String(i + 1).padStart(2, '0');
+          return e ? (
+            <li key={i} className={highlight === i + 1 ? 'me' : ''}>
+              <span className="pos">{pos}</span>
+              <span className="tag">{e.tag}</span>
+              <span className="sc">{formatScore(e.score)}</span>
+              <span className={`rk tone-${rankTone(e.rank)}`}>{e.rank}</span>
+            </li>
+          ) : (
+            <li key={i} className="open">
+              <span className="pos">{pos}</span>
+              <span className="tag">---</span>
+              <span className="sc">OPEN SLOT</span>
+              <span className="rk" />
+            </li>
+          );
+        })}
       </ol>
     </div>
   );
@@ -367,27 +427,30 @@ export default function App() {
   const audioRef = useRef<ArcadeAudio>(new ArcadeAudio());
   const daily = useMemo(() => dailySeed(), []);
   const store = useMemo(() => browserStore(), []);
-  const gameRef = useRef<GameState>(warm(attractGame(daily.seed), warmSeconds));
+  // lazy: building and warming the demo match on every render would burn a booth PC
+  const [firstGame] = useState(() => warm(attractGame(daily.seed), warmSeconds));
+  const gameRef = useRef<GameState>(firstGame);
 
   const [screen, setScreenState] = useState<Screen>('attract');
   const screenRef = useRef<Screen>('attract');
   const [mode, setModeState] = useState<PlayMode>(HOME_MODE);
   const modeRef = useRef<PlayMode>(HOME_MODE);
   const [sfx, setSfx] = useState(true);
-  const [kiosk, setKioskState] = useState(false);
-  const kioskRef = useRef(false);
+  const [kiosk, setKioskState] = useState(boothMode);
+  const kioskRef = useRef(boothMode);
   const [glide, setGlideState] = useState(false);
   const glideRef = useRef(false);
   const [hud, setHud] = useState<Hud>(() => snapshot(gameRef.current));
   const [result, setResult] = useState<MatchResult | null>(null);
-  const [tag, setTagState] = useState('');
-  const tagRef = useRef('');
+  const [entry, setEntryState] = useState(BLANK_ENTRY);
+  const entryRef = useRef(BLANK_ENTRY);
+  /** Ladder position once the initials are locked (0 = outside the Top 5), else null. */
   const [saved, setSaved] = useState<number | null>(null);
   const savedRef = useRef<number | null>(null);
-  const [board, setBoard] = useState<BoardEntry[]>(() => loadBoard(store, partitionFor(HOME_MODE, daily), 5));
-  /** Outcome of the last Copy Challenge Link press. */
-  const [link, setLink] = useState<{ url: string; ok: boolean } | null>(null);
-  const linkTimer = useRef(0);
+  const [board, setBoard] = useState<BoardEntry[]>(() => loadBoard(store, partitionFor(HOME_MODE, daily)));
+  /** Outcome of the last copy button press. */
+  const [copied, setCopied] = useState<{ what: 'link' | 'result' | 'booth'; text: string; ok: boolean } | null>(null);
+  const copyTimer = useRef(0);
   const [idleLeft, setIdleLeft] = useState(20);
   const [padOn, setPadOnState] = useState(false);
   const padOnRef = useRef(false);
@@ -415,14 +478,14 @@ export default function App() {
     screenRef.current = s;
     setScreenState(s);
   }, []);
-  const setTag = (t: string) => {
-    tagRef.current = t;
-    setTagState(t);
-  };
+  const setEntry = useCallback((patch: Partial<Entry>) => {
+    entryRef.current = { ...entryRef.current, ...patch };
+    setEntryState(entryRef.current);
+  }, []);
   const setMode = useCallback((m: PlayMode) => {
     modeRef.current = m;
     setModeState(m);
-    setBoard(loadBoard(store, partitionFor(m, daily), 5));
+    setBoard(loadBoard(store, partitionFor(m, daily)));
   }, [store, daily]);
   const setKiosk = useCallback((k: boolean) => {
     kioskRef.current = k;
@@ -433,17 +496,39 @@ export default function App() {
     setGlideState(g);
   }, []);
 
+  const saveTag = useCallback(() => {
+    const r = gameRef.current.result;
+    const t = entryRef.current.tag;
+    if (!r || t.length !== 3 || savedRef.current !== null) return;
+    const { board: b, position } = saveEntry(store, {
+      tag: t,
+      score: r.score,
+      rank: r.rank,
+      partition: partitionFor(modeRef.current, daily),
+      peakCombo: r.stats.peakCombo,
+      accuracy: r.accuracy,
+      at: Date.now(),
+    });
+    savedRef.current = position;
+    setSaved(position);
+    setBoard(b);
+  }, [daily, store]);
+
   const goAttract = useCallback(() => {
+    if (entryRef.current.dialled) saveTag();
     gameRef.current = attractGame(daily.seed);
     rendererRef.current?.clearFx();
     audioRef.current.silence();
     input.current.keys.clear();
     input.current.fireMouse = false;
-    setBoard(loadBoard(store, partitionFor(modeRef.current, daily), 5));
+    setBoard(loadBoard(store, partitionFor(modeRef.current, daily)));
+    window.clearTimeout(copyTimer.current);
+    setCopied(null);
     setScreen('attract');
-  }, [daily, store, setScreen]);
+  }, [daily, store, setScreen, saveTag]);
 
   const startMatch = useCallback(() => {
+    if (entryRef.current.dialled) saveTag();
     const m = modeRef.current;
     const { seed, label } = runFor(m, daily);
     gameRef.current = createGame(makeConfig({ seed, seedLabel: label, mode: m }));
@@ -456,54 +541,67 @@ export default function App() {
     audioRef.current.unlock();
     audioRef.current.start();
     setResult(null);
-    setTag('');
+    setEntry(BLANK_ENTRY);
     savedRef.current = null;
     setSaved(null);
-    window.clearTimeout(linkTimer.current);
-    setLink(null);
+    window.clearTimeout(copyTimer.current);
+    setCopied(null);
     lastActivity.current = performance.now();
     setScreen('playing');
-  }, [daily, setScreen]);
+  }, [daily, setScreen, saveTag, setEntry]);
 
-  const saveTag = useCallback(() => {
+  /** D-pad moves act on the cursor; a tap on a slot passes that slot's index. */
+  const dial = useCallback(
+    (move: DialMove, slot = entryRef.current.cursor) => {
+      if (savedRef.current !== null) return;
+      setEntry({ ...dialInitials(entryRef.current.tag, slot, move), dialled: true });
+    },
+    [setEntry],
+  );
+
+  /** `?seed=` code that replays the run on screen. */
+  const replayCode = () => {
+    const { config } = gameRef.current;
+    return config.mode === 'challenge' ? config.seedLabel : runCode(config.seed);
+  };
+
+  const cardModel = useCallback((): MatchCardModel | null => {
     const r = gameRef.current.result;
-    const t = tagRef.current;
-    if (!r || t.length !== 3 || savedRef.current !== null) return;
-    const part = partitionFor(modeRef.current, daily);
-    const { board: b, position } = saveEntry(store, {
-      tag: t,
-      score: r.score,
-      rank: r.rank,
-      partition: part,
-      peakCombo: r.stats.peakCombo,
-      accuracy: r.accuracy,
-      at: Date.now(),
-    });
-    savedRef.current = position;
-    setSaved(position);
-    setBoard(b);
-  }, [daily, store]);
+    if (!r) return null;
+    const date = new Date().toISOString().slice(0, 10);
+    return buildMatchCard(r, { tag: entryRef.current.tag, event: eventLabel, replay: replayCode(), date });
+  }, []);
 
   const exportCard = useCallback(() => {
-    const r = gameRef.current.result;
-    if (!r) return;
-    downloadScorecard(buildCardModel(r, tagRef.current, eventLabel)).catch((err: unknown) => {
-      console.warn('[skyline9] score card export failed', err);
+    const model = cardModel();
+    if (!model) return;
+    downloadMatchCard(model).catch((err: unknown) => {
+      console.warn('[skyline9] match card export failed', err);
+    });
+  }, [cardModel]);
+
+  const copy = useCallback((what: 'link' | 'result' | 'booth', text: string) => {
+    void copyText(text).then((ok) => {
+      window.clearTimeout(copyTimer.current);
+      setCopied({ what, text, ok });
+      // a failed copy stays on screen so the text can be selected by hand
+      if (ok) copyTimer.current = window.setTimeout(() => setCopied(null), 2000);
     });
   }, []);
 
   const copyChallenge = useCallback(() => {
-    const { config, result: r } = gameRef.current;
-    if (!r) return;
-    const code = config.mode === 'challenge' ? config.seedLabel : runCode(config.seed);
-    const url = challengeUrl(window.location.href, code, eventLabel === DEFAULT_EVENT_LABEL ? null : eventLabel);
-    void copyText(url).then((ok) => {
-      window.clearTimeout(linkTimer.current);
-      setLink({ url, ok });
-      // a failed copy stays on screen so the link can be selected by hand
-      if (ok) linkTimer.current = window.setTimeout(() => setLink(null), 2000);
-    });
-  }, []);
+    if (gameRef.current.result) copy('link', challengeUrl(window.location.href, replayCode(), linkEvent));
+  }, [copy]);
+
+  const copyResult = useCallback(() => {
+    const model = cardModel();
+    if (model) copy('result', resultSummary(model, challengeUrl(window.location.href, model.replay, linkEvent)));
+  }, [cardModel, copy]);
+
+  const copyBoothLink = useCallback(() => {
+    const code = modeRef.current === 'challenge' && challenge ? challenge.code : null;
+    copy('booth', challengeUrl(window.location.href, code, linkEvent, { booth: true }));
+  }, [copy]);
 
   const toggleFullscreen = useCallback(() => {
     if (document.fullscreenElement) void document.exitFullscreen();
@@ -552,10 +650,10 @@ export default function App() {
     warm(s, 61);
     gameRef.current = s;
     setResult(s.result);
-    setTag('C9A');
-    setBoard(loadBoard(store, partitionFor(HOME_MODE, daily), BOARD_SIZE));
+    setEntry({ tag: 'C9A', cursor: 2 });
+    setBoard(loadBoard(store, partitionFor(HOME_MODE, daily)));
     setScreen('results');
-  }, [daily, store, setScreen]);
+  }, [daily, store, setScreen, setEntry]);
 
   // --------------------------------------------------------------- main loop
   useEffect(() => {
@@ -615,7 +713,7 @@ export default function App() {
       acc += frameDt;
 
       // Gamepad: poll once per animation frame, queue edge-triggered abilities and menu confirms.
-      const polled = pollPad(padRef.current.buttons);
+      const polled = pollPad(padRef.current);
       const pf = polled.frame;
       padRef.current = pf;
       if (polled.connected !== padOnRef.current) {
@@ -627,14 +725,23 @@ export default function App() {
         input.current.lastDevice = 'pad';
       }
       const preScr = screenRef.current;
+      // Match Report: Start rematches at once; A is also fire, so it waits out the buzzer
+      const confirm =
+        preScr === 'attract'
+          ? pf.pressed.confirm
+          : preScr === 'results' && (pf.menuPressed.start || (pf.pressed.confirm && now - resultsAt.current > 900));
       if (preScr === 'playing') {
         if (pf.pressed.smoke) input.current.smokeQueued = true;
         if (pf.pressed.flash) input.current.flashQueued = true;
-      } else if (pf.pressed.confirm && (preScr === 'attract' || now - resultsAt.current > 900)) {
+      } else if (confirm) {
         startMatch();
         input.current.lastDevice = 'pad';
         // A doubles as fire: don't let the press that dropped in also loose a railshot
         padRef.current = { ...pf, buttons: { ...pf.buttons, fire: false } };
+      } else if (preScr === 'results') {
+        const move = DIAL_MOVES.find((m) => pf.menuPressed[m]);
+        if (move) dial(move);
+        else if (pf.menuPressed.lock) saveTag();
       }
       const scr = screenRef.current;
       const events: GameEvent[] = [];
@@ -654,7 +761,7 @@ export default function App() {
             setResult(s.result);
             resultsAt.current = performance.now();
             lastActivity.current = performance.now();
-            setBoard(loadBoard(store, partitionFor(modeRef.current, daily), BOARD_SIZE));
+            setBoard(loadBoard(store, partitionFor(modeRef.current, daily)));
             setScreen('results');
           }
           break;
@@ -688,9 +795,9 @@ export default function App() {
         const idle = now - lastActivity.current;
         if (frames % 15 === 0) setIdleLeft(Math.max(0, Math.ceil((IDLE_MS - idle) / 1000)));
         if (idle > IDLE_MS) {
-          // the next passer-by gets the linked challenge, whatever the last player picked
-          if (challenge) setMode('challenge');
           goAttract();
+          // the next passer-by gets the cabinet's own seed, whatever the last player picked
+          setMode(HOME_MODE);
         }
       }
       raf = requestAnimationFrame(loop);
@@ -701,7 +808,7 @@ export default function App() {
       ro.disconnect();
       rendererRef.current = null;
     };
-  }, [daily, store, goAttract, setMode, setScreen, startMatch]);
+  }, [daily, store, goAttract, setMode, setScreen, startMatch, saveTag, dial]);
 
   // ---------------------------------------------------------------- keyboard
   useEffect(() => {
@@ -714,14 +821,16 @@ export default function App() {
       // never let a focused dock button swallow Space / Enter
       if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
       if (scr === 'results') {
-        // !repeat: movement or fire keys still held at the buzzer must not type into the tag
-        if (/^[a-z0-9]$/.test(key) && !e.repeat && !e.metaKey && !e.ctrlKey) {
-          if (savedRef.current === null && tagRef.current.length < 3) setTag(tagRef.current + key.toUpperCase());
-        } else if (key === 'Backspace') {
-          if (savedRef.current === null) setTag(tagRef.current.slice(0, -1));
-        } else if (key === 'Enter') saveTag();
-        else if (key === ' ' && !e.repeat && performance.now() - resultsAt.current > 900) startMatch();
-        else if (key === 'Escape') goAttract();
+        const { tag, armed } = entryRef.current;
+        const action = resultsKey(e, { tag, armed, locked: savedRef.current !== null }, performance.now() - resultsAt.current > 900);
+        if (action.type === 'rematch') startMatch();
+        else if (action.type === 'type') setEntry({ tag: tag + action.char, cursor: tag.length + 1, dialled: false });
+        else if (action.type === 'erase') setEntry({ tag: tag.slice(0, -1), cursor: tag.length - 1, dialled: false });
+        else if (action.type === 'attract') goAttract();
+        else if (action.type === 'enter') {
+          if (tag.length === 3) saveTag();
+          else setEntry({ armed: true });
+        }
         return;
       }
       if (e.repeat && scr !== 'playing') return;
@@ -730,15 +839,15 @@ export default function App() {
       if (key === 'm') return toggleSfx();
       if (key === 'g') return setGlide(!glideRef.current);
       if (scr === 'attract') {
-        if (key === ' ' || key === 'Enter') startMatch();
-        else if (key === 'n') setMode(modeRef.current === 'open' ? HOME_MODE : 'open');
+        if (key === 'n') setMode(modeRef.current === 'open' ? HOME_MODE : 'open');
+        else if (attractKeyStarts(e)) startMatch();
         return;
       }
       // playing
       if (key === 'Escape') return goAttract();
-      // !repeat: a Space still held from the drop-in must not throw the veil
-      if (key === 'q' || (key === ' ' && !e.repeat)) input.current.smokeQueued = true;
-      else if (key === 'e' || key === 'Shift') input.current.flashQueued = true;
+      // !repeat: a key still held from the drop-in must not throw an ability
+      if (!e.repeat && (key === 'q' || key === ' ')) input.current.smokeQueued = true;
+      else if (!e.repeat && (key === 'e' || key === 'Shift')) input.current.flashQueued = true;
       else input.current.keys.add(key);
     };
     const onUp = (e: KeyboardEvent) => {
@@ -758,7 +867,7 @@ export default function App() {
       window.removeEventListener('keyup', onUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [goAttract, saveTag, setGlide, setKiosk, setMode, startMatch, toggleFullscreen, toggleSfx]);
+  }, [goAttract, saveTag, setEntry, setGlide, setKiosk, setMode, startMatch, toggleFullscreen, toggleSfx]);
 
   // ----------------------------------------------------------------- pointer
   const onPointerMove = (e: RPointerEvent) => {
@@ -813,6 +922,20 @@ export default function App() {
   const smokeReady = hud.smokeCd <= 0;
   const flashReady = hud.flashCd <= 0;
   const projected = result ? projectedPosition(store, partition, result.score) : 0;
+  const ladderSub = `${eventLabel} · ${mode === 'open' ? 'OPEN PLAY' : homeLabel}`;
+  const tag = entry.tag;
+  const tagHint =
+    saved !== null
+      ? saved
+        ? `LOCKED AT #${saved}`
+        : 'SAVED · OUTSIDE THE TOP 5'
+      : tag || entry.armed
+        ? padOn
+          ? 'ENTER OR X TO LOCK'
+          : 'ENTER TO LOCK'
+        : padOn
+          ? 'TYPE, OR DIAL ON THE D-PAD'
+          : 'TYPE OR TAP · STARTING WITH R? ENTER';
   const boothBest = board[0]?.score ?? 0;
   const pace = paceTarget(hud.score, boothBest);
   const paceHot = screen === 'playing' && hud.remaining <= 15;
@@ -878,7 +1001,7 @@ export default function App() {
       >
         <canvas ref={canvasRef} className="view" />
 
-        {attract && (
+        {attract && !boothMode && (
           <div className="attract">
             <div className="rec">
               <i /> DEMO BOT // LIVE FEED
@@ -893,7 +1016,7 @@ export default function App() {
                 Hold three Sky-Relay beacons for <b>60.0 seconds</b>. Smoke the sniper locks. Flash the shields. Chain the combo.
               </p>
               <div className="cta">
-                <span className="blink">▶</span> {padOn ? 'PRESS START OR A TO DROP IN' : 'PRESS SPACE OR CLICK TO DROP IN'}
+                <span className="blink">▶</span> PRESS ANY KEY OR GAMEPAD START
               </div>
               <div className="modes" onPointerDown={(e) => e.stopPropagation()}>
                 <button className={mode === HOME_MODE ? 'sel' : ''} onClick={() => setMode(HOME_MODE)}>
@@ -907,7 +1030,16 @@ export default function App() {
                 <span className="hint">
                   <kbd>N</kbd> SWITCH
                 </span>
+                <button className={`boothlink ${copied?.what === 'booth' && copied.ok ? 'done' : ''}`} onClick={copyBoothLink} title="Copy a ?booth=1 link for another cabinet">
+                  <span className="k">{copied?.what === 'booth' ? (copied.ok ? 'COPIED' : 'COPY FAILED') : 'COPY LINK'}</span>
+                  <span className="v">BOOTH MODE</span>
+                </button>
               </div>
+              {copied?.what === 'booth' && !copied.ok && (
+                <div className="link-out" onPointerDown={(e) => e.stopPropagation()}>
+                  <span>{copied.text}</span>
+                </div>
+              )}
               <div className="kit" role="group" aria-label="Controls and gamepad ready">
                 <div className="kit-h">CONTROLS &amp; GAMEPAD READY</div>
                 <ul>
@@ -954,15 +1086,7 @@ export default function App() {
               </div>
             </section>
             <aside className="side" onPointerDown={(e) => e.stopPropagation()}>
-              <Board
-                entries={board.slice(0, 5)}
-                title={
-                  <>
-                    <span>BOOTH TOP 5</span>
-                    <span className="dim">{mode === 'open' ? 'OPEN PLAY' : homeLabel}</span>
-                  </>
-                }
-              />
+              <Ladder entries={board} status="LOCAL RUNS" sub={ladderSub} />
               <div className="legend">
                 <div className="legend-h">HOSTILE SIGNATURES</div>
                 <ul>
@@ -997,8 +1121,39 @@ export default function App() {
           </div>
         )}
 
+        {attract && boothMode && (
+          <div className="attract booth">
+            <div className="rec">
+              <i /> AUTOPILOT // LIVE FEED
+            </div>
+            <header className="booth-title">
+              <div className="eyebrow">CLOUD9 BOOTH ARCADE · {eventLabel}</div>
+              <h1>SKYLINE 9</h1>
+              <h2>
+                <span>//</span> RELAY OVERRIDE
+              </h2>
+            </header>
+            <aside className="booth-ladder">
+              <Ladder entries={board} status="LOCAL RUNS" sub={ladderSub} />
+            </aside>
+            <div className="booth-prompt">
+              <div className="cta">
+                <span className="blink">▶</span> PRESS ANY KEY OR GAMEPAD START
+              </div>
+              <div className="booth-brief">HOLD 3 RELAYS FOR 60s · WASD MOVE · LMB RAILSHOT · SPACE SMOKE · E FLASH</div>
+            </div>
+          </div>
+        )}
+
         {screen === 'results' && result && (
-          <div className="results" onPointerDown={(e) => e.stopPropagation()}>
+          <div
+            className="results"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              // a touch tap sends no pointermove, so count it against the kiosk idle timer here
+              lastActivity.current = performance.now();
+            }}
+          >
             <div className="card">
               <div className="card-h">
                 <span>MATCH REPORT</span>
@@ -1029,7 +1184,7 @@ export default function App() {
                   </dl>
                 </div>
                 <div className="col-stats">
-                  {buildCardModel(result, tag).stats.map((s) => (
+                  {debriefStats(result).map((s) => (
                     <div key={s.label} className="stat">
                       <span className="k">{s.label}</span>
                       <span className={`v tone-${s.tone}`}>{s.value}</span>
@@ -1037,48 +1192,62 @@ export default function App() {
                   ))}
                 </div>
                 <div className="col-board">
-                  <Board
+                  <Ladder
                     entries={board}
-                    highlight={saved ?? undefined}
-                    title={
-                      <>
-                        <span>BOOTH TOP 10</span>
-                        <span className="dim">{saved ? `YOU ARE #${saved}` : projected ? `PROJECTED #${projected}` : 'OFF THE BOARD'}</span>
-                      </>
-                    }
+                    pending={saved === null && projected ? { position: projected, tag: `${tag}___`.slice(0, 3), score: result.score, rank: result.rank } : undefined}
+                    highlight={saved === null ? projected : saved}
+                    status={saved ? `YOU ARE #${saved}` : saved === null && projected ? `PROJECTED #${projected}` : 'OUTSIDE TOP 5'}
+                    sub={ladderSub}
                   />
+                  <div className="tagentry">
+                    <span className="k">PILOT INITIALS</span>
+                    <div className="tagrow">
+                      <div className="slots">
+                        {[0, 1, 2].map((i) => (
+                          <button
+                            key={i}
+                            className={`slot ${i === (entry.dialled ? entry.cursor : tag.length) && saved === null ? 'cur' : ''}`}
+                            onClick={() => dial('up', i)}
+                            disabled={saved !== null}
+                            aria-label={`Initial ${i + 1}: ${tag[i] ?? 'empty'}. Press for the next character`}
+                          >
+                            {tag[i] ?? ''}
+                          </button>
+                        ))}
+                      </div>
+                      <button className="lock" onClick={saveTag} disabled={tag.length !== 3 || saved !== null}>
+                        {saved === null ? 'LOCK' : 'LOCKED'} <kbd>ENTER</kbd>
+                      </button>
+                    </div>
+                    <span className="hint" aria-live="polite">
+                      {tagHint}
+                    </span>
+                  </div>
                 </div>
               </div>
               <Telemetry timeline={result.timeline} />
               <div className="card-f">
-                <div className="tagentry">
-                  <span className="k">PILOT TAG</span>
-                  <div className="slots">
-                    {[0, 1, 2].map((i) => (
-                      <span key={i} className={`slot ${i === tag.length && saved === null ? 'cur' : ''}`}>
-                        {tag[i] ?? ''}
-                      </span>
-                    ))}
-                  </div>
-                  <span className="hint">{saved ? 'SAVED TO BOOTH BOARD' : 'TYPE 3 CHARACTERS'}</span>
-                </div>
+                <span className="keys-hint">
+                  <b>R</b> INSTANT REMATCH · <b>START</b> / <b>A</b> ON PAD · <b>ESC</b> ATTRACT
+                </span>
                 <div className="actions">
-                  <button onClick={saveTag} disabled={tag.length !== 3 || saved !== null}>
-                    SAVE TAG <kbd>ENTER</kbd>
+                  <button onClick={exportCard}>DOWNLOAD CARD (.PNG)</button>
+                  <button className={`copy ${copied?.what === 'result' && copied.ok ? 'done' : ''}`} onClick={copyResult} title="Copy a text summary with the challenge link">
+                    {copied?.what === 'result' && copied.ok && <Check size={13} aria-hidden />}
+                    <span aria-live="polite">{copied?.what === 'result' ? (copied.ok ? 'COPIED' : 'COPY FAILED') : 'COPY RESULT'}</span>
                   </button>
-                  <button onClick={exportCard}>EXPORT CARD PNG</button>
-                  <button className={`share ${link?.ok ? 'done' : ''}`} onClick={copyChallenge} title={link?.url ?? 'Copy a link that replays these waves'}>
-                    {link?.ok && <Check size={13} aria-hidden />}
-                    <span aria-live="polite">{link ? (link.ok ? 'COPIED' : 'COPY FAILED') : 'COPY CHALLENGE LINK'}</span>
+                  <button className={`share ${copied?.what === 'link' && copied.ok ? 'done' : ''}`} onClick={copyChallenge} title="Copy a link that replays these waves">
+                    {copied?.what === 'link' && copied.ok && <Check size={13} aria-hidden />}
+                    <span aria-live="polite">{copied?.what === 'link' ? (copied.ok ? 'COPIED' : 'COPY FAILED') : 'COPY CHALLENGE LINK'}</span>
                   </button>
                   <button className="primary" onClick={startMatch}>
-                    PLAY AGAIN <kbd>SPACE</kbd>
+                    REMATCH <kbd>R</kbd>
                   </button>
                 </div>
               </div>
-              {link && !link.ok && (
+              {copied && !copied.ok && copied.what !== 'booth' && (
                 <div className="idle link-out">
-                  COPY BLOCKED · SELECT THE LINK <span>{link.url}</span>
+                  COPY BLOCKED · SELECT THE TEXT <span>{copied.text}</span>
                 </div>
               )}
               {kiosk && <div className="idle">KIOSK · RETURNING TO ATTRACT IN {idleLeft}s</div>}
@@ -1141,7 +1310,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v2.3</div>
+        <div className="dev">v2.4</div>
       </footer>
     </div>
   );

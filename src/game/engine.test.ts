@@ -14,6 +14,7 @@ import {
   wallsClear,
 } from './arena';
 import { ArcadeAudio, lockBreakFreq, tierRootFreq } from './audio';
+import { attractKeyStarts, boothFlag, dialInitials, resultsKey, type DialMove } from './booth';
 import {
   SEED_CODE_MAX,
   challengePartition,
@@ -31,6 +32,7 @@ import {
   buildCoreTimes,
   buildSchedule,
   comboMultiplier,
+  coverPoint,
   createGame,
   idleInput,
   makeConfig,
@@ -57,10 +59,11 @@ import {
   DEFAULT_EVENT_LABEL,
   EVENT_LABEL_MAX,
   OPEN_PARTITION,
+  STORAGE_KEY,
+  ladderPartition,
   loadBoard,
   memoryStore,
   projectedPosition,
-  rivalsFor,
   sanitizeEventLabel,
   sanitizeTag,
   saveEntry,
@@ -69,7 +72,22 @@ import {
 } from './leaderboard';
 import { dailySeed, hashString, mulberry32 } from './prng';
 import { CALLOUT_CAP, CALLOUT_LIFE, PALETTE, pushCallout, reticleHud, type Callout } from './renderer';
-import { CARD_H, CARD_SAFE, CARD_SPARK, CARD_W, buildCardModel, drawScorecard, type CardContext } from './scorecard';
+import {
+  CARD_H,
+  CARD_SAFE,
+  CARD_W,
+  buildMatchCard,
+  cardFilename,
+  debriefStats,
+  formatScore,
+  layoutMatchCard,
+  matchSpark,
+  paintMatchCard,
+  rankTone,
+  resultSummary,
+  type Box,
+  type Measure,
+} from './matchCard';
 import { TICK_BAND, eventTotals, readoutAt, sampleAt, sparkline, tickLaneY, toPath } from './telemetry';
 import type { Act, GameEvent, GameState, InputFrame, MatchResult, TelemetrySample, Vec } from './types';
 
@@ -614,7 +632,7 @@ describe('diegetic reticle arcs', () => {
 
 describe('match report telemetry inspector', () => {
   const calm = (): TelemetrySample[] =>
-    Array.from({ length: 61 }, (_, t) => ({ t, minRelay: 100, avgRelay: 100, combo: 0, mult: 1, events: [] }));
+    Array.from({ length: 61 }, (_, t) => ({ t, minRelay: 100, avgRelay: 100, combo: 0, mult: 1, score: 0, threat: 0, events: [] }));
 
   it('looks up the second that covers the hovered time across 0..60 s', () => {
     const tl = calm();
@@ -626,8 +644,8 @@ describe('match report telemetry inspector', () => {
 
   it('formats time, relay integrity, combo and event callouts in a fixed order', () => {
     const tl = calm();
-    tl[27] = { t: 27, minRelay: 60, avgRelay: 84.3, combo: 18, mult: 3, events: ['lockBreak'] };
-    tl[41] = { t: 41, minRelay: 0, avgRelay: 38.6, combo: 0, mult: 1, events: ['breach', 'shieldCrack', 'jamCut', 'shieldCrack'] };
+    tl[27] = { ...tl[27], minRelay: 60, avgRelay: 84.3, combo: 18, mult: 3, events: ['lockBreak'] };
+    tl[41] = { ...tl[41], minRelay: 0, avgRelay: 38.6, events: ['breach', 'shieldCrack', 'jamCut', 'shieldCrack'] };
     expect(readoutAt(tl, 27)!.text).toBe('T+27s · RELAYS 84% · COMBO ×18 · SMOKE LOCK BREAK');
     expect(readoutAt(tl, 41)!.text).toBe('T+41s · RELAYS 39% · COMBO ×0 · FLASH CRACK ×2 · JAM CUT · BREACH');
     expect(readoutAt(tl, 41)!.parts.map((p) => p.tone)).toEqual(['time', 'relay', 'mult', 'shieldCrack', 'jamCut', 'breach']);
@@ -673,10 +691,11 @@ describe('match report telemetry inspector', () => {
   });
 });
 
-// ------------------------------------------------------------ leaderboard
+// ------------------------------------------------------------ event ladder
 
-describe('booth leaderboard', () => {
-  const entry = (tag: string, score: number, at: number, partition = 'D0318-AAAA'): BoardEntry => ({
+describe('local event ladder (event + seed)', () => {
+  const HERE = ladderPartition('GDC 2027', challengePartition('C9-GDC27'));
+  const entry = (tag: string, score: number, at: number, partition = HERE): BoardEntry => ({
     tag,
     score,
     rank: rankFor(score),
@@ -691,74 +710,71 @@ describe('booth leaderboard', () => {
     expect(sorted.map((e) => e.tag)).toEqual(['CCC', 'DDD', 'AAA', 'BBB']);
   });
 
-  it('saves into the right partition, caps at top 10, and reports position', () => {
+  it('keys runs by event label and seed: another event or seed never sees them', () => {
     const store = memoryStore();
-    const { position } = saveEntry(store, entry('C9A', 99999, 10));
-    expect(position).toBe(1);
-    const board = loadBoard(store, 'D0318-AAAA');
-    expect(board.length).toBeLessThanOrEqual(BOARD_SIZE);
-    expect(board[0].tag).toBe('C9A');
-    expect(loadBoard(store, 'OTHER').some((e) => e.tag === 'C9A')).toBe(false);
-    for (let i = 0; i < 15; i++) saveEntry(store, entry('MAX', 40000 + i, 20 + i));
-    expect(loadBoard(store, 'D0318-AAAA').length).toBe(BOARD_SIZE);
-    expect(projectedPosition(store, 'D0318-AAAA', 1)).toBe(0);
+    saveEntry(store, entry('C9X', 12000, 1));
+    expect(loadBoard(store, HERE).map((e) => e.tag)).toEqual(['C9X']);
+    for (const other of [
+      ladderPartition('LAN FINALS', challengePartition('C9-GDC27')),
+      ladderPartition('GDC 2027', challengePartition('C9-GDC28')),
+      ladderPartition('GDC 2027', 'D0318-7F3A'),
+      ladderPartition('GDC 2027', OPEN_PARTITION),
+    ])
+      expect(loadBoard(store, other), other).toEqual([]);
   });
 
-  it('rivals are deterministic per partition and tags sanitize to 3 chars', () => {
-    expect(rivalsFor('X')).toEqual(rivalsFor('X'));
-    expect(rivalsFor('X').length).toBeGreaterThanOrEqual(5);
-    expect(sanitizeTag('c9a!')).toBe('C9A');
-    expect(sanitizeTag('mx')).toBeNull();
-    expect(sanitizeTag(' max ')).toBe('MAX');
+  it('persists through the stored string, as a reload of the cabinet would', () => {
+    const before = memoryStore();
+    saveEntry(before, entry('C9X', 12000, 1));
+    saveEntry(before, entry('ACE', 15000, 2));
+    const after = memoryStore();
+    after.setItem(STORAGE_KEY, before.getItem(STORAGE_KEY)!);
+    expect(loadBoard(after, HERE)).toEqual(loadBoard(before, HERE));
+    expect(loadBoard(after, HERE).map((e) => [e.tag, e.score, e.rank])).toEqual([['ACE', 15000, 'A'], ['C9X', 12000, 'B']]);
+  });
+
+  it('starts empty, caps at the Top 5 and reports where a run lands', () => {
+    const store = memoryStore();
+    expect(BOARD_SIZE).toBe(5);
+    expect(loadBoard(store, HERE)).toEqual([]);
+    expect(projectedPosition(store, HERE, 0)).toBe(1);
+    [500, 900, 100, 700, 300].forEach((score, i) => saveEntry(store, entry('ABC', score, i)));
+    expect(saveEntry(store, entry('LOW', 50, 9)).position).toBe(0);
+    expect(projectedPosition(store, HERE, 50)).toBe(0);
+    expect(projectedPosition(store, HERE, 800)).toBe(2);
+    const { position, board } = saveEntry(store, entry('TOP', 1000, 10));
+    expect(position).toBe(1);
+    expect(board.map((e) => e.score)).toEqual([1000, 900, 700, 500, 300]);
+  });
+
+  it('sanitizes initials to exactly three A-Z / 0-9 characters', () => {
+    expect(['c9x', ' c9x! ', 'a-b-c-d'].map(sanitizeTag)).toEqual(['C9X', 'C9X', 'ABC']);
+    for (const bad of ['', 'mx', '<b>', '💥💥💥', 'é€ß']) expect(sanitizeTag(bad), bad).toBeNull();
+    const store = memoryStore();
+    saveEntry(store, entry('c9x', 100, 1));
+    expect(saveEntry(store, entry('??', 900, 2)).position).toBe(0);
+    expect(loadBoard(store, HERE).map((e) => e.tag)).toEqual(['C9X']);
+  });
+
+  it('drops tampered or malformed stored rows and recomputes ranks', () => {
+    const store = memoryStore();
+    const row = { partition: HERE, at: 1, peakCombo: 0, accuracy: 0 };
+    store.setItem(
+      STORAGE_KEY,
+      JSON.stringify([null, 42, { ...row, tag: '<b>', score: 5 }, { ...row, tag: 'NEG', score: -5 }, { ...row, tag: 'STR', score: '9' }, { ...row, tag: 'OK1', score: 31000, rank: 'C' }]),
+    );
+    expect(loadBoard(store, HERE).map((e) => [e.tag, e.rank])).toEqual([['OK1', 'S+']]);
   });
 
   it('survives corrupted storage', () => {
     const store = memoryStore();
-    store.setItem('skyline9.booth.v1', '{not json');
-    expect(loadBoard(store, 'P').length).toBeGreaterThan(0);
-  });
-
-  it('score card model reports the booth breakdown', () => {
-    const s = quiet();
-    run(s, 60 * 61);
-    const m = buildCardModel(s.result!, 'C9A');
-    expect(m.tag).toBe('C9A');
-    expect(m.headline).toBe('ZERO-BREACH PERFECT HOLD');
-    expect(m.stats.map((x) => x.label)).toContain('LOCKS BROKEN // SMOKE');
-    expect(m.score).toBe('005500');
+    store.setItem(STORAGE_KEY, '{not json');
+    expect(loadBoard(store, HERE)).toEqual([]);
+    expect(saveEntry(store, entry('C9X', 1, 1)).position).toBe(1);
   });
 });
 
 // ------------------------------------------------------------ score card
-
-/** Records the card's draw calls; measures text at a conservative 0.62em per glyph. */
-function recordingContext(): { g: CardContext; rects: Array<[number, number, number, number]> } {
-  const rects: Array<[number, number, number, number]> = [];
-  const state = { font: '10px x' };
-  const noop = () => undefined;
-  const g = {
-    fillStyle: '',
-    strokeStyle: '',
-    lineWidth: 1,
-    textAlign: 'left',
-    textBaseline: 'alphabetic',
-    get font() {
-      return state.font;
-    },
-    set font(v: string) {
-      state.font = v;
-    },
-    fillRect: (x: number, y: number, w: number, h: number) => void rects.push([x, y, w, h]),
-    strokeRect: (x: number, y: number, w: number, h: number) => void rects.push([x, y, w, h]),
-    beginPath: noop,
-    moveTo: noop,
-    lineTo: noop,
-    stroke: noop,
-    fillText: noop,
-    measureText: (t: string) => ({ width: [...t].length * Number(/(\d+)px/.exec(state.font)![1]) * 0.62 }) as TextMetrics,
-  } as unknown as CardContext;
-  return { g, rects };
-}
 
 const worstCase = (): MatchResult => ({
   score: 999999,
@@ -795,66 +811,156 @@ const worstCase = (): MatchResult => ({
     avgRelay: 100 - t,
     combo: t * 3,
     mult: t ? 4 : 1,
+    score: t * 16_666,
+    threat: t,
     events: t ? ['lockBreak', 'shieldCrack', 'jamCut', 'breach'] : [],
   })),
 });
 
-describe('booth score card PNG layout', () => {
-  const layout = (r: MatchResult, tag: string) => {
-    const { g, rects } = recordingContext();
-    const model = buildCardModel(r, tag);
-    return { model, rects, ...drawScorecard(g, model, '2026-03-18') };
-  };
+/** Conservative text measure for layout tests: 0.62em per glyph (JetBrains Mono is 0.6em). */
+const measure: Measure = (font, text) => [...text].length * Number(/(\d+)px/.exec(font)![1]) * 0.62;
 
-  it('is a 1200×630 card whose background fills the full canvas', () => {
-    const { width, height, rects } = layout(worstCase(), 'WWW');
-    expect([width, height]).toEqual([1200, 630]);
-    expect([CARD_W, CARD_H]).toEqual([1200, 630]);
-    expect(rects[0]).toEqual([0, 0, 1200, 630]);
+const card = (r: MatchResult, tag = 'C9X', event = 'GDC 2027', replay = 'C9-GDC27') =>
+  buildMatchCard(r, { tag, event, replay, date: '2027-03-18' });
+
+const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+
+/** Worst-case labels and an empty early loss: the two ends the layout must hold. */
+const extremes = () => [
+  card(worstCase(), 'WWW', 'W'.repeat(EVENT_LABEL_MAX), 'W'.repeat(SEED_CODE_MAX)),
+  card({ ...worstCase(), survived: false, rank: 'C', score: 0, timeSurvived: 4, timeline: [] }, ''),
+];
+
+describe('match card data model', () => {
+  it('reads rank, seed, peak act and precision / parry / chain off a real match', () => {
+    const seed = challengeSeed('C9-GDC27')!.seed;
+    const r = simulate(makeConfig({ seed, seedLabel: 'C9-GDC27', mode: 'challenge' }), botInput).result!;
+    const m = card(r);
+    expect(m).toMatchObject({ seed: 'C9-GDC27', mode: 'CHALLENGE SEED', event: 'GDC 2027', tag: 'C9X', rank: r.rank, peakAct: 3 });
+    expect(m.score).toBe(formatScore(r.score));
+    expect(m.precision.value).toBe(`${Math.round(r.accuracy * 100)}%`);
+    expect(m.precision.detail).toBe(`${r.stats.hits} OF ${r.stats.shots} RAILSHOTS LANDED`);
+    expect(m.parry.value).toBe(String(r.stats.locksBroken + r.stats.breachersCracked + r.stats.jammersCancelled));
+    expect(m.chain.value).toBe(`×${r.stats.peakCombo}`);
   });
 
-  it('keeps every text run inside the safe frame with zero clipping, even worst-case data', () => {
-    for (const [r, tag] of [[worstCase(), 'WWW'], [{ ...worstCase(), survived: false, rank: 'C', score: 0 } as MatchResult, '---']] as const) {
-      const { texts } = layout(r, tag);
-      for (const t of texts) {
-        expect(t.x, t.id).toBeGreaterThanOrEqual(CARD_SAFE.x);
-        expect(t.y, t.id).toBeGreaterThanOrEqual(CARD_SAFE.y);
-        expect(t.x + t.w, t.id).toBeLessThanOrEqual(CARD_SAFE.x + CARD_SAFE.w);
-        expect(t.y + t.h, t.id).toBeLessThanOrEqual(CARD_SAFE.y + CARD_SAFE.h);
+  it('reports the act the run reached and the matching verdict', () => {
+    const base = worstCase();
+    expect([4, 19.9, 20, 44.9, 45, 60].map((timeSurvived) => card({ ...base, timeSurvived }).peakAct)).toEqual([1, 1, 2, 2, 3, 3]);
+    expect(card({ ...base, survived: false }).headline).toBe('RELAY NETWORK OVERRUN');
+    expect(card({ ...base, perfectHold: true }).headline).toBe('ZERO-BREACH PERFECT HOLD');
+    expect(card(base, '').tag).toBe('---');
+    expect((['S+', 'S', 'A', 'B', 'C'] as const).map(rankTone)).toEqual(['amber', 'blue', 'mint', 'chalk', 'crimson']);
+  });
+
+  it('lists the eight debrief stats', () => {
+    const s = quiet();
+    run(s, 60 * 61);
+    expect(debriefStats(s.result!).map((x) => x.label)).toContain('LOCKS BROKEN // SMOKE');
+    expect(debriefStats(s.result!)).toHaveLength(8);
+    expect(card(s.result!).headline).toBe('ZERO-BREACH PERFECT HOLD');
+    expect(card(s.result!).score).toBe('005500');
+  });
+
+  it('writes a plain-text challenge summary and a safe file name', () => {
+    const url = challengeUrl('https://x.test/?booth=1', 'C9-GDC27', 'GDC 2027');
+    expect(resultSummary(card(worstCase()), url)).toBe(
+      [
+        'SKYLINE 9 // RELAY OVERRIDE · GDC 2027',
+        'C9X · RANK S+ · 999,999 PTS · PEAK ACT III · RELAYS HELD // CLUTCH SURVIVED',
+        'Precision 100% · Parry 297 · Chain ×999 · Relays 3/3',
+        'Beat it on the same waves: https://x.test/?seed=C9-GDC27&event=GDC+2027',
+      ].join('\n'),
+    );
+    expect(resultSummary(card(worstCase(), ''), url)).not.toContain('---');
+    expect(cardFilename(card(worstCase()))).toBe('skyline9-C9-GDC27-999999.png');
+    expect(cardFilename(card(worstCase(), 'C9X', 'GDC', '../x y'))).toBe('skyline9-xy-999999.png');
+  });
+});
+
+describe('match card score / threat sparkline', () => {
+  it('projects the 60 s trace into unit space', () => {
+    const tl: TelemetrySample[] = Array.from({ length: 61 }, (_, t) => ({
+      t, minRelay: 100, avgRelay: 100, combo: 0, mult: 1, score: t * 100, threat: t % 5, events: [],
+    }));
+    tl[27].events = ['lockBreak'];
+    tl[41].events = ['breach', 'shieldCrack'];
+    const sp = matchSpark(tl);
+    expect(sp.score).toHaveLength(61);
+    expect([sp.score[0], sp.score[30], sp.score[60]]).toEqual([{ x: 0, y: 0 }, { x: 0.5, y: 0.5 }, { x: 1, y: 1 }]);
+    expect(sp.threat).toHaveLength(60);
+    expect(sp.peakThreat).toBe(4);
+    expect(Math.max(...sp.threat.map((b) => b.y))).toBe(1);
+    expect(sp.parries).toEqual([26.5 / 60, 40.5 / 60]);
+    expect(sp.breaches).toEqual([40.5 / 60]);
+    expect(matchSpark([])).toEqual({ score: [], threat: [], parries: [], breaches: [], peakThreat: 0 });
+  });
+
+  it('records score and hostiles every second and closes on the final score, bonuses included', () => {
+    const r = simulate(cfg(9001), botInput).result!;
+    expect(r.timeline[60].score).toBe(r.score);
+    expect(r.timeline[59].score).toBeLessThanOrEqual(r.baseScore);
+    for (let i = 1; i < r.timeline.length; i++) expect(r.timeline[i].score).toBeGreaterThanOrEqual(r.timeline[i - 1].score);
+    expect(Math.max(...r.timeline.map((x) => x.threat))).toBeGreaterThan(0);
+    const lost = simulate(cfg(5), () => idleInput()).result!;
+    expect(lost.survived).toBe(false);
+    expect(lost.timeline[lost.timeline.length - 1].score).toBe(lost.score);
+  });
+});
+
+describe('match card 1200×675 layout', () => {
+  it('keeps every text run inside the safe frame with no overlaps, worst case included', () => {
+    for (const m of extremes()) {
+      const L = layoutMatchCard(m, measure);
+      expect([L.width, L.height]).toEqual([1200, 675]);
+      expect([CARD_W, CARD_H]).toEqual([1200, 675]);
+      for (const t of L.texts) {
+        expect(inside(t.box, CARD_SAFE), t.id).toBe(true);
         expect(t.size, t.id).toBeGreaterThanOrEqual(9);
       }
+      for (let i = 0; i < L.texts.length; i++)
+        for (let j = i + 1; j < L.texts.length; j++)
+          expect(overlaps(L.texts[i].box, L.texts[j].box), `${L.texts[i].id} × ${L.texts[j].id}`).toBe(false);
     }
   });
 
-  it('never overlaps two text runs', () => {
-    const { texts } = layout(worstCase(), 'WWW');
-    for (let i = 0; i < texts.length; i++)
-      for (let j = i + 1; j < texts.length; j++) {
-        const a = texts[i];
-        const b = texts[j];
-        const overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-        expect(overlap, `${a.id} × ${b.id}`).toBe(false);
-      }
+  it('seats labels in their panels and every plot mark inside the sparkline box', () => {
+    for (const m of extremes()) {
+      const L = layoutMatchCard(m, measure);
+      const run = (id: string) => L.texts.find((t) => t.id === id)!.box;
+      for (const b of [L.badge, L.crest, L.pilot, L.spark, ...L.actBar, ...L.plates]) expect(inside(b, CARD_SAFE)).toBe(true);
+      for (const b of [L.pilot, ...L.plates]) expect(overlaps(b, L.crest)).toBe(false);
+      expect(inside(run('event'), L.badge)).toBe(true);
+      expect(inside(run('rank'), L.crest) && inside(run('rankLabel'), L.crest)).toBe(true);
+      expect(inside(run('tag'), L.pilot)).toBe(true);
+      ['precision', 'parry', 'chain'].forEach((key, i) => {
+        for (const part of ['label', 'value', 'detail']) expect(inside(run(`${key}.${part}`), L.plates[i]), `${key}.${part}`).toBe(true);
+      });
+      expect(inside(L.plot, L.spark)).toBe(true);
+      // markers and curves live in the plot, so they can never strike through an act label
+      for (const id of ['act1', 'act2', 'act3']) expect(overlaps(run(id), L.plot), id).toBe(false);
+      for (const p of L.line) expect(inside({ ...p, w: 0, h: 0 }, L.plot)).toBe(true);
+      for (const bar of L.bars) expect(inside(bar, L.plot)).toBe(true);
+      for (const x of [...L.parries, ...L.breaches, ...L.dividers]) expect(x >= L.plot.x && x <= L.plot.x + L.plot.w).toBe(true);
+    }
   });
 
-  it('carries the Daily Seed, rank badge, tag, score and all tactical stats', () => {
-    const { texts, model } = layout(worstCase(), 'C9A');
-    const byId = Object.fromEntries(texts.map((t) => [t.id, t.text]));
-    expect(byId.seed).toContain('DAILY SEED D1231-FFFF');
-    expect(byId.seed).toContain('2026-03-18');
-    expect(byId.rank).toBe('S+');
-    expect(byId.rankLabel).toBe('BOOTH RANK');
-    expect(byId.tag).toBe('C9A');
-    expect(byId.score).toBe('999999');
-    expect(byId.headline).toBe('RELAYS HELD // CLUTCH SURVIVED');
-    expect(model.stats.length).toBe(8);
-    model.stats.forEach((st, i) => {
-      expect(byId[`stat${i}.label`]).toBe(st.label);
-      expect(byId[`stat${i}.value`]).toBe(st.value);
-    });
-    expect(byId['stat4.label']).toBe('LOCKS BROKEN // SMOKE');
-    expect(byId['stat4.value']).toBe('99');
-    expect(byId['stat2.value']).toBe('100%');
+  it('carries the event badge, seed, replay code and headline stats, and paints every run', () => {
+    const m = card(simulate(cfg(5), botInput).result!);
+    const L = layoutMatchCard(m, measure);
+    const text = Object.fromEntries(L.texts.map((t) => [t.id, t.text]));
+    expect(text).toMatchObject({ event: 'GDC 2027', rank: m.rank, score: m.score, peakNum: 'III', tag: 'C9X', 'chain.value': m.chain.value });
+    expect(text.seed).toBe('OPEN PLAY TEST  ·  2027-03-18');
+    expect(text.replay).toContain('?seed=C9-GDC27');
+
+    const drawn = new Set<string>();
+    const g = new Proxy({} as Record<string | symbol, unknown>, {
+      get: (t, k) =>
+        k in t ? t[k] : k === 'fillText' ? (str: string) => drawn.add(str) : () => ({ addColorStop: () => undefined }),
+    }) as unknown as CanvasRenderingContext2D;
+    paintMatchCard(g, m, L);
+    expect(drawn).toEqual(new Set(L.texts.map((t) => t.text)));
   });
 });
 
@@ -1098,70 +1204,6 @@ describe('?event= booth label', () => {
   });
 });
 
-// --------------------------------------------- score card telemetry strip
-
-describe('score card telemetry strip and event label', () => {
-  const draw = (event?: string) => {
-    const { g, rects } = recordingContext();
-    const model = buildCardModel(worstCase(), 'WWW', event);
-    return { model, rects, ...drawScorecard(g, model, '2026-03-18') };
-  };
-
-  it('sits inside the safe frame between the stat grid and the footer', () => {
-    const { texts, rects } = draw();
-    expect(CARD_SPARK.x).toBeGreaterThanOrEqual(CARD_SAFE.x);
-    expect(CARD_SPARK.x + CARD_SPARK.w).toBeLessThanOrEqual(CARD_SAFE.x + CARD_SAFE.w);
-    expect(CARD_SPARK.y + CARD_SPARK.h).toBeLessThanOrEqual(CARD_SAFE.y + CARD_SAFE.h);
-    const byId = Object.fromEntries(texts.map((t) => [t.id, t]));
-    const statBottom = Math.max(...texts.filter((t) => t.id.startsWith('stat')).map((t) => t.y + t.h));
-    expect(byId.sparkTitle.y).toBeGreaterThan(statBottom);
-    expect(byId.sparkTitle.y + byId.sparkTitle.h).toBeLessThanOrEqual(CARD_SPARK.y);
-    expect(byId.footer.y).toBeGreaterThan(CARD_SPARK.y + CARD_SPARK.h);
-    expect(byId.rank.y + byId.rank.h).toBeLessThan(byId.sparkTitle.y);
-    // every text run stays clear of the plot box
-    for (const t of texts) {
-      const hit = t.x < CARD_SPARK.x + CARD_SPARK.w && CARD_SPARK.x < t.x + t.w && t.y < CARD_SPARK.y + CARD_SPARK.h && CARD_SPARK.y < t.y + t.h;
-      expect(hit, t.id).toBe(false);
-    }
-    // all tick marks (fillRect) drawn inside the plot box
-    const inBox = rects.filter(([x, y]) => y >= CARD_SPARK.y && y < CARD_SPARK.y + CARD_SPARK.h && x >= CARD_SPARK.x - 1);
-    expect(inBox.length).toBeGreaterThanOrEqual(1 + 60 * 4);
-    for (const [x, y, w, h] of inBox) {
-      expect(x + w).toBeLessThanOrEqual(CARD_SPARK.x + CARD_SPARK.w);
-      expect(y + h).toBeLessThanOrEqual(CARD_SPARK.y + CARD_SPARK.h);
-    }
-  });
-
-  it('carries the legend and the booth event label in header and footer', () => {
-    const { texts, model } = draw('GDC 2027');
-    const byId = Object.fromEntries(texts.map((t) => [t.id, t.text]));
-    expect(model.event).toBe('GDC 2027');
-    expect(model.timeline.length).toBe(61);
-    expect(byId.seed).toContain('GDC 2027');
-    expect(byId.footer).toContain('GDC 2027');
-    expect(byId['legend.relay']).toBe('RELAY INTEGRITY');
-    expect(byId['legend.mult']).toBe('COMBO \u00d7');
-    expect(byId['legend.lockBreak']).toBe('SMOKE LOCK BREAK');
-    expect(byId['legend.shieldCrack']).toBe('FLASH CRACK');
-    expect(draw().model.event).toBe(DEFAULT_EVENT_LABEL);
-  });
-
-  it('a max-length event label still fits with zero overlaps', () => {
-    const { texts } = draw('W'.repeat(EVENT_LABEL_MAX));
-    for (const t of texts) {
-      expect(t.x, t.id).toBeGreaterThanOrEqual(CARD_SAFE.x);
-      expect(t.x + t.w, t.id).toBeLessThanOrEqual(CARD_SAFE.x + CARD_SAFE.w);
-      expect(t.size, t.id).toBeGreaterThanOrEqual(9);
-    }
-    for (let i = 0; i < texts.length; i++)
-      for (let j = i + 1; j < texts.length; j++) {
-        const a = texts[i];
-        const b = texts[j];
-        expect(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h, `${a.id} × ${b.id}`).toBe(false);
-      }
-  });
-});
-
 // ----------------------------------------------- head-to-head challenge seeds
 
 describe('?seed= head-to-head challenge seeds', () => {
@@ -1244,15 +1286,13 @@ describe('?seed= head-to-head challenge seeds', () => {
     }
   });
 
-  it('keeps challenge boards apart and prints the code on the score card', () => {
+  it('keeps challenge ladders apart and prints the code on the match card', () => {
     expect(challengePartition('OPEN-PLAY')).not.toBe(OPEN_PARTITION);
-    expect(rivalsFor(challengePartition('C9-GDC27'))).toEqual(rivalsFor(challengePartition('C9-GDC27')));
-    const { g } = recordingContext();
-    const model = buildCardModel({ ...worstCase(), mode: 'challenge', seedLabel: 'W'.repeat(SEED_CODE_MAX) }, 'WWW', 'W'.repeat(EVENT_LABEL_MAX));
-    const header = drawScorecard(g, model, '2026-03-18').texts.find((t) => t.id === 'seed')!;
-    expect(header.text).toContain(`CHALLENGE SEED ${'W'.repeat(SEED_CODE_MAX)}`);
-    expect(header.size).toBeGreaterThanOrEqual(9);
-    expect(header.x + header.w).toBeLessThanOrEqual(CARD_SAFE.x + CARD_SAFE.w);
+    const code = 'W'.repeat(SEED_CODE_MAX);
+    const model = card({ ...worstCase(), mode: 'challenge', seedLabel: code }, 'WWW', 'W'.repeat(EVENT_LABEL_MAX), code);
+    const header = layoutMatchCard(model, measure).texts.find((t) => t.id === 'seed')!;
+    expect(header.text).toContain(`CHALLENGE SEED ${code}`);
+    expect(inside(header.box, CARD_SAFE)).toBe(true);
   });
 });
 
@@ -1470,5 +1510,134 @@ describe('arcade audio safety and pitch escalation', () => {
     audio.setEnabled(true);
     audio.playEvent({ type: 'lockBroken', pos: AT, points: 250 });
     expect(tones[0]).toBe(lockBreakFreq(2));
+  });
+});
+
+// ------------------------------------------------------------------ booth mode
+
+describe('?booth=1 booth mode', () => {
+  it('turns on for booth=1 and nothing else', () => {
+    expect(boothFlag('?booth=1')).toBe(true);
+    expect(boothFlag('?seed=C9-GDC27&event=GDC+2027&booth=1')).toBe(true);
+    for (const query of ['', '?booth', '?booth=', '?booth=0', '?booth=yes', '?BOOTH=1', '?warm=1']) expect(boothFlag(query), query).toBe(false);
+  });
+
+  it('adds booth=1 to the link helper, keeping seed and event', () => {
+    const url = challengeUrl('https://x.test/skyline9/?qa&warm=9#top', 'C9-GDC27', 'GDC 2027', { booth: true });
+    expect(url).toBe('https://x.test/skyline9/?seed=C9-GDC27&event=GDC+2027&booth=1');
+    expect(boothFlag(new URL(url).search)).toBe(true);
+    // a Daily Seed cabinet carries no seed, so it keeps rotating daily
+    expect(challengeUrl('https://x.test/?seed=OLD', null, null, { booth: true })).toBe('https://x.test/?booth=1');
+    // a link shared with a friend never drops their screen into booth mode
+    expect(challengeUrl('https://x.test/?booth=1', 'C9', null)).toBe('https://x.test/?seed=C9');
+  });
+});
+
+describe('press any key, instant rematch and arcade initials', () => {
+  it('drops in on any key except staff hotkeys, modifiers, shortcuts and held keys', () => {
+    for (const key of ['a', 'w', 'r', 'R', '9', '.', ' ', 'Enter', 'ArrowUp', 'Backspace']) expect(attractKeyStarts({ key }), key).toBe(true);
+    for (const key of ['n', 'N', 'k', 'f', 'm', 'g', 'Escape', 'Tab', 'Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'F5', 'F11'])
+      expect(attractKeyStarts({ key }), key).toBe(false);
+    for (const held of [{ repeat: true }, { metaKey: true }, { ctrlKey: true }, { altKey: true }])
+      expect(attractKeyStarts({ key: 'r', ...held })).toBe(false);
+  });
+
+  const fresh = { tag: '', locked: false, armed: false };
+
+  it('R rematches at once on the Match Report unless initials are mid-entry', () => {
+    expect(resultsKey({ key: 'r' }, fresh, false)).toEqual({ type: 'rematch' }); // no settle delay
+    expect(resultsKey({ key: 'R' }, { tag: 'C9X', locked: false, armed: false }, false)).toEqual({ type: 'rematch' });
+    expect(resultsKey({ key: 'r' }, { tag: 'C9X', locked: true, armed: true }, false)).toEqual({ type: 'rematch' });
+    expect(resultsKey({ key: 'r' }, { tag: 'MA', locked: false, armed: false }, true)).toEqual({ type: 'type', char: 'R' });
+    expect(resultsKey({ key: 'r' }, { ...fresh, armed: true }, true)).toEqual({ type: 'type', char: 'R' });
+    expect(resultsKey({ key: 'r', repeat: true }, fresh, true)).toEqual({ type: 'none' });
+    expect(resultsKey({ key: 'r', metaKey: true }, fresh, true)).toEqual({ type: 'none' });
+  });
+
+  it('types, erases, locks and leaves', () => {
+    const act = (key: string, entry = fresh, settled = true, repeat = false) => resultsKey({ key, repeat }, entry, settled).type;
+    expect(resultsKey({ key: 'c' }, fresh, true)).toEqual({ type: 'type', char: 'C' });
+    expect([act('j', fresh, false), act('w', fresh, true, true)]).toEqual(['none', 'none']); // tapped or held at the buzzer
+    expect(act('x', { tag: 'C9X', locked: false, armed: true })).toBe('none');
+    expect([act('Backspace'), act('Backspace', { tag: 'C9X', locked: true, armed: true })]).toEqual(['erase', 'none']);
+    expect([act('Enter'), act('Escape'), act(' '), act(' ', fresh, false)]).toEqual(['enter', 'attract', 'rematch', 'none']);
+  });
+
+  it('dials three initials on a D-pad', () => {
+    let entry = { tag: '', cursor: 0 };
+    const press = (...moves: DialMove[]) => moves.forEach((m) => (entry = dialInitials(entry.tag, entry.cursor, m)));
+    press('right'); // nothing to skip past yet
+    expect(entry).toEqual({ tag: '', cursor: 0 });
+    press('up', 'up', 'up');
+    expect(entry).toEqual({ tag: 'C', cursor: 0 });
+    press('right', 'down', 'down'); // empty slot starts at A, then wraps to 9
+    expect(entry).toEqual({ tag: 'C9', cursor: 1 });
+    press('right', 'up', 'right', 'right');
+    expect(entry).toEqual({ tag: 'C9A', cursor: 2 });
+    press('down', 'left', 'left', 'left', 'up');
+    expect(entry).toEqual({ tag: 'D99', cursor: 0 });
+  });
+
+  it('maps Start, the D-pad and X for the Match Report, edge-triggered', () => {
+    const down = pad(undefined, { [PAD_BUTTON.START]: 1, [PAD_BUTTON.UP]: 1 });
+    const first = padStep(releasedButtons(), down);
+    expect(first.menuPressed).toMatchObject({ start: true, up: true, lock: false });
+    expect(first.active).toBe(true);
+    expect(padStep(first.buttons, down, first.menu).menuPressed).toMatchObject({ start: false, up: false });
+    expect(readPad(pad(undefined, { [PAD_BUTTON.A]: 1 })).menu.start).toBe(false); // A is confirm, not Start
+    expect(readPad(pad(undefined, { [PAD_BUTTON.X]: 1 })).menu.lock).toBe(true);
+    expect(padStep(releasedButtons(), pad(undefined, { [PAD_BUTTON.LEFT]: 1 })).active).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------- booth autopilot
+
+describe('booth autopilot decisions', () => {
+  it('is a pure function of state: same state, same input, nothing mutated', () => {
+    const s = createGame(cfg(2027));
+    run(s, 60 * 24, botInput);
+    const before = structuredClone(s);
+    expect(botInput(s)).toEqual(botInput(s));
+    expect(s).toEqual(before);
+  });
+
+  /** An unkillable sniper locking a drone whose smoke is still cooling down, with a wall one step away. */
+  const pinned = () => {
+    const s = quiet();
+    s.player.pos = { x: 840, y: 370 };
+    s.player.smokeCd = 6;
+    const sniper = spawnEnemy(s, 'sniper', { x: 1060, y: 200 }, { perch: { x: 1060, y: 200 }, sniperCd: 0, hp: 99 });
+    return { s, sniper };
+  };
+
+  it('ducks behind cover when it cannot smoke a lock', () => {
+    const idle = pinned().s;
+    run(idle, 90);
+    expect(idle.stats.playerHits).toBe(1); // standing still gets hit
+
+    const { s, sniper } = pinned();
+    run(s, 40, botInput);
+    expect(wallsClear(sniper.pos, s.player.pos)).toBe(false);
+    run(s, 50, botInput);
+    expect(s.stats.playerHits).toBe(0);
+  });
+
+  it('picks a reachable point that a wall really hides, or none in the open', () => {
+    const from = { x: 840, y: 370 };
+    const threat = { x: 1060, y: 200 };
+    const spot = coverPoint(from, threat)!;
+    expect(wallsClear(from, spot)).toBe(true);
+    expect(wallsClear(threat, spot)).toBe(false);
+    expect(coverPoint({ x: 80, y: 660 }, { x: 80, y: 650 })).toBeNull(); // no wall within reach
+  });
+
+  it('rotates between all three relays while nothing is attacking', () => {
+    const s = quiet();
+    const visited = new Set<string>();
+    for (let i = 0; i < 60 * 10; i++) {
+      step(s, botInput(s));
+      for (const r of s.relays) if (Math.hypot(r.pos.x - s.player.pos.x, r.pos.y - s.player.pos.y) < 130) visited.add(r.id);
+    }
+    expect([...visited].sort()).toEqual(['ALPHA', 'BRAVO', 'CENTER']);
   });
 });

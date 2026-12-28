@@ -44,13 +44,16 @@ export const runCode = (seed: number): string => `RUN-${(seed >>> 0).toString(16
 export const challengePartition = (code: string): string => `SEED:${code}`;
 
 /**
- * Replayable `?seed=…&event=…` link to the current page. Other query hooks
- * (`?qa`, `?warm`, `?preview`) and the hash are dropped.
+ * Replayable `?seed=…&event=…` link to the current page. `booth` adds `booth=1`
+ * for setting up another cabinet; a null code leaves it on the Daily Seed. Other
+ * query hooks (`?qa`, `?warm`, `?preview`) and the hash are dropped.
  */
-export function challengeUrl(pageUrl: string, code: string, event: string | null): string {
+export function challengeUrl(pageUrl: string, code: string | null, event: string | null, { booth = false } = {}): string {
   const url = new URL(pageUrl);
-  const query = new URLSearchParams({ seed: code });
+  const query = new URLSearchParams();
+  if (code) query.set('seed', code);
   if (event) query.set('event', event);
+  if (booth) query.set('booth', '1');
   url.search = query.toString();
   url.hash = '';
   return url.toString();

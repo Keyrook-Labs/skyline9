@@ -167,6 +167,10 @@ export interface TelemetrySample {
   combo: number;
   /** Peak combo multiplier (1..4) reached during the second that ends at `t`. */
   mult: number;
+  /** Score at the sample instant; the closing sample carries the final score, bonuses included. */
+  score: number;
+  /** Hostiles on the field at the sample instant. */
+  threat: number;
   /** Tactical events that happened during the second that ends at `t`. */
   events: TelemetryEvent[];
 }

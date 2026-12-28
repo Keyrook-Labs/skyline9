@@ -8,7 +8,7 @@
 
 **Built with:** TypeScript, React 19, Vite, HTML5 Canvas 2D, Web Audio API, Gamepad API, Vitest, localStorage, JetBrains WebStorm run configurations, JetBrains Mono (font)
 
-**Try it:** `docs/index.html` via GitHub Pages (static bundle, relative paths, works offline). Head-to-head: add `?seed=C9-GDC27&event=GDC+2027`.
+**Try it:** `docs/index.html` via GitHub Pages (static bundle, relative paths, works offline). Head-to-head: add `?seed=C9-GDC27&event=GDC+2027`. Booth cabinet: add `&booth=1`.
 
 ---
 
@@ -32,16 +32,18 @@ Kills chain a combo up to ×4. At ×3 the railshot pierces, and a multi-kill tri
 
 Booth features:
 
-- an **attract mode** in which a deterministic autopilot plays the real engine live;
+- an **attract mode** in which a deterministic autopilot plays the real engine live, ducking behind cover from sniper locks and rotating between relays;
+- a **booth mode** (`?booth=1`): a broadcast layout around the live demo, **PRESS ANY KEY OR GAMEPAD START**, and Kiosk Mode on;
 - a **Daily Booth Seed**, so every cabinet and every fan in line gets the same 60 seconds;
-- **head-to-head challenge seeds**: every screen opened with `?seed=C9-GDC27` plays the same spawn schedule, lanes and core drops, on its own Top-10 board. **Copy Challenge Link** on the Match Report shares any run, Daily and Open Play included;
+- **head-to-head challenge seeds**: every screen opened with `?seed=C9-GDC27` plays the same spawn schedule, lanes and core drops. **Copy Challenge Link** on the Match Report shares any run, Daily and Open Play included;
 - a one-glance **controls keycap strip** on the attract screen: `WASD` Move · `LMB` Railshot · `Space / LB` Smoke Veil · `E / RB` Flash · Gamepad Plug & Play;
-- a **3-letter tag** on a per-seed Top-10 board;
+- a **local event ladder**: the Top 5 booth runs for this event and seed, with 3-character arcade initials typed on the keyboard or dialled on a D-pad, shown on the attract screen and the Match Report;
+- **instant rematch**: `R` on the Match Report, or `Start` on a pad;
 - a **60-second Match Telemetry sparkline** on the Match Report: relay integrity (cyan), combo multiplier (amber) and ticks for every smoke lock break, flash crack, jam cut and breach;
 - a **replay inspector** on that sparkline: hover, drag or arrow-key to any second and read it back (`T+27s · RELAYS 84% · COMBO ×18 · SMOKE LOCK BREAK`);
-- a **one-click PNG score card** (1200×630) carrying the same sparkline and the booth event label;
-- **plug-in gamepad support** (Xbox / DualSense, standard mapping): left stick moves, right stick aims, `RT`/`A` fires, `LB`/`X` smokes, `RB`/`Y` flashes, `Start`/`A` drops in and plays again, with a `PAD` dock indicator;
-- a **configurable booth label** via `?event=GDC+2027`, shown on the attract screen and the score card;
+- a **downloadable 1200×675 match result card** (event badge, seed, rank crest, peak act, Precision / Parry / Chain and a 60-second score / threat sparkline), plus **Copy Result** for a text summary with the challenge link;
+- **plug-in gamepad support** (Xbox / DualSense, standard mapping): left stick moves, right stick aims, `RT`/`A` fires, `LB`/`X` smokes, `RB`/`Y` flashes, `Start`/`A` drops in and rematches, the D-pad dials initials and `X` locks them, with a `PAD` dock indicator;
+- a **configurable booth label** via `?event=GDC+2027`, shown on the attract screen and the result card, and used to key the ladder;
 - a **Kiosk Mode** that hides dev chrome and returns to attract after 20 s idle;
 - full **one-hand glide / touch** controls.
 
@@ -51,12 +53,14 @@ Booth features:
 - `arena.ts`: Liang–Barsky segment-vs-rect tests for cover walls, a quadratic segment-vs-circle test for smoke occlusion, and one-hop corner-node steering.
 - `renderer.ts`: a DPR-scaled Canvas 2D renderer with a cached blueprint layer, narrowing sniper telegraphs, smoke clouds, directional sparks, event-sized screen shake, a tactical minimap, the reticle cooldown arcs and the act stingers.
 - `audio.ts`: a WebAudio synth that starts only after a user gesture, can be muted, and stays silent without errors where WebAudio is missing. It covers the railshot transient, a band-passed smoke hiss, the flash sweep, a sniper-lock hum, pentatonic combo chimes, rising lock-break and tier-up chords, the low-brass act pulse and the clutch heartbeat. It never uses speech synthesis.
-- `challenge.ts`: sanitizes `?seed=` to 16 characters of `A-Z 0-9 -`, hashes it (FNV-1a) into the match seed, and builds the `?seed=…&event=…` replay link.
-- `scorecard.ts` and `leaderboard.ts`: an offscreen 1200×630 PNG card, and a localStorage Top-10 partitioned by seed with deterministic booth rivals.
-- `telemetry.ts`: the engine samples relay integrity, combo, peak multiplier and tactical events at 1 Hz; one pure projection function feeds both the Match Report SVG and the PNG card, and a pure lookup drives the replay inspector.
+- `challenge.ts`: sanitizes `?seed=` to 16 characters of `A-Z 0-9 -`, hashes it (FNV-1a) into the match seed, and builds the `?seed=…&event=…` replay link and the `?booth=1` booth link.
+- `matchCard.ts`: a pure data model and a pure layout (every text run with its fitted box), then one canvas paint pass that exports the 1200×675 PNG.
+- `leaderboard.ts` and `booth.ts`: a localStorage Top 5 keyed by event and seed, with stored rows re-validated on read, and the pure key rules for drop-in, rematch and D-pad initials.
+- `telemetry.ts`: the engine samples relay integrity, combo, peak multiplier, score, hostiles on the field and tactical events at 1 Hz; pure functions project them for the Match Report SVG and the result card, and a pure lookup drives the replay inspector.
 - `gamepad.ts`: pure Gamepad API mapping (0.18 radial deadzone with rescale, analog trigger threshold, edge-triggered abilities, aim fallback from right stick to left stick to nearest visible hostile). The App polls `navigator.getGamepads()` once per frame and turns it into the same `InputFrame` the keyboard produces, so the engine stays deterministic.
 - **JetBrains workflow:** shared run configurations (**Dev Server**, **Run Tests**, **Build Pages**) in `.idea/runConfigurations/` and agent rules in `.junie/guidelines.md`. See `docs_dev/JETBRAINS_AI_WORKFLOW.md`.
-- **93 Vitest tests** cover the act stingers (Act II on the 20 s tick and Act III on the 45 s tick, 1.6 s decay, held during hit-stop, one cue each), the reticle arcs (hidden outside live play, cooldown fractions, pierce, suppression and lock colours), the replay inspector (second lookup across 0–60 s, callout formatting, early-overrun clamping, identical on replay), challenge seeds (matching codes give identical waves even for two different play styles, different codes differ, hostile strings are sanitized, shared links replay exactly), the two-tick hit-stop decay and input buffering, audio safety without WebAudio, mute and pitch escalation, gamepad deadzone, button mapping, edge detection and aim fallback; the 1 Hz telemetry trace (61 samples on a full run, deterministic, event ticks reconciled with match stats, early-loss close-out); sparkline bounds; `?event=` sanitization; the score card telemetry strip; PRNG determinism, ray-wall and ray-smoke occlusion, sniper locks broken by smoke, shield deflection and flash cracks, jammer drain and cancel, tactical bonuses, combo tiers and piercing, the 60 s win condition and early loss, the Next-Rank Pace ladder, callout capping and stacking, score card layout (every text run inside the 1200×630 frame, no overlaps, all data present), leaderboard sorting and partitions, autopilot decisions, and a CSS hygiene check (palette tokens present, no radius above 2 px, no glow, no blur).
+- **108 Vitest tests** cover the match card (data model, rank, peak act, score / threat sparkline, a 1200×675 layout with every text run inside the frame and no overlaps at worst-case values, every run painted), the event ladder (event + seed keys, persistence, sorting, Top 5 cap, 3-character initials, tampered storage), booth mode (`?booth=1` parsing and links, drop-in keys, `R` rematch rules, D-pad initials and pad menu edges), the autopilot (pure decisions, ducking behind cover, relay rotation), the act stingers, the reticle arcs, the replay inspector, challenge seeds (matching codes give identical waves even for two play styles, hostile strings are sanitized, shared links replay exactly), hit-stop and input buffering, audio safety, gamepad mapping, the 1 Hz telemetry trace, `?event=` sanitization, PRNG determinism, ray-wall and ray-smoke occlusion, sniper locks, shields, jammers, combo tiers, win and loss conditions, the Next-Rank Pace ladder, callouts and a CSS hygiene check (palette tokens present, no radius above 2 px, no glow, no blur).
+- **v2.4 browser QA:** headless Chrome at 1280×800 (`--mute-audio`) serving the `docs/` bundle with `?seed=C9-GDC27&event=GDC+2027&booth=1`. Scripted mouse and keyboard play ran full matches from the booth attract screen. Initials were typed and tapped, and dialled on a scripted gamepad; the Top 5 ranked the runs and survived reloads; the downloaded card was a 1200×675 PNG; Copy Result put the summary on the clipboard; `R` and pad `Start` rematched; and the kiosk returned to attract after 20 s. No element left the viewport or clipped its text (also checked at 1920×1080), with zero console errors and zero HTTP errors.
 - **v2.1 browser QA:** headless Chrome at 1280×800 (`--mute-audio`) with a scripted standard-mapping gamepad: `Start` dropped in, the left stick moved the drone, `RT` fired, `LB` and `RB` triggered smoke and flash, the `PAD` indicator appeared and disappeared with zero dock shift, no element left the viewport on the attract, gameplay or Match Report screens, and EXPORT CARD PNG produced a valid 1200×630 PNG.
 - **v2.3 browser QA:** headless Chrome at 1280×800 (`--mute-audio`) serving the `docs/` bundle with `?seed=C9-GDC27&event=GDC+2027`. Scripted mouse and keyboard play ran full 60 s matches: the low-brass pulse was scheduled at 20 s and 45 s, both stingers and the reticle arcs rendered, and on the Match Report the replay inspector returned the matching second for all 60 hover positions and stepped with the arrow keys. No scrollbars, zero console errors and zero HTTP errors.
 - **v2.2 browser QA:** headless Chrome at 1280×800 (`--mute-audio`) serving the `docs/` bundle with `?seed=C9-GDC27&event=GDC+2027`. A real keyboard and mouse session played a full 60 s match: `Space` threw smoke, a `Space` held from the drop-in did not, Copy Challenge Link received the exact replay URL, and a link minted from a Daily run replayed its seed. No element left the viewport and no label wrapped, with zero console errors and zero HTTP errors.
@@ -83,7 +87,7 @@ Booth games are designed for the spectators as much as for the player. Telegraph
 
 - A cabinet-to-cabinet Daily Seed board over a local network
 - Ghost replays of the top run, using the existing determinism (store inputs, replay through the same engine)
-- QR code on the score card that links to the booth's social page
+- QR code on the result card that links to the booth's social page
 
 ## Originality statement
 

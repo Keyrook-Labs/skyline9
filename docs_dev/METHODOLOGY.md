@@ -7,7 +7,7 @@ A booth has constraints that a living-room game doesn't:
 - **The line moves.** A fan gets about 90 seconds at the cabinet. With a fixed 60.0 s match and a one-key restart, throughput is predictable: roughly 40 players an hour per cabinet, including tag entry.
 - **Most viewers aren't playing.** For every player there are three to ten people watching over their shoulder, often from two metres away, with music and casters in the background. Every threat therefore has to be readable without sound and without reading text.
 - **Players are new.** Nobody reads a tutorial at a booth. Each hostile has one silhouette, one behaviour and one counter, and the attract screen shows that legend while the demo bot plays the counters live.
-- **The screen has to look alive when nobody is playing.** Attract mode runs the real engine with an autopilot, so passers-by see the actual game rather than a looping video.
+- **The screen has to look alive when nobody is playing.** Attract mode runs the real engine with an autopilot, so passers-by see the actual game rather than a looping video. The autopilot smokes and flashes its counters, ducks behind cover when a sniper locks it during a smoke cooldown, and rotates between quiet relays, so the demo keeps moving.
 
 The design choices follow from these constraints:
 
@@ -16,8 +16,8 @@ The design choices follow from these constraints:
 | Readable from two metres | 7-colour palette with fixed meanings: blue = you and your relays, crimson = hostile, amber = bonus or warning, mint = a counter landed, chalk = neutral. No hue is used decoratively. |
 | No reading required | Shape-first enemies (chevron, diamond, hex ring, kite + shield arc). Telegraphs are geometric: the sniper's laser band narrows from 18 px to 2 px over 1.3 s, so the watching crowd can feel the timing. |
 | Short sessions with a skill ceiling | Combo tiers (×2 / ×3 / ×4) unlock a piercing railshot at ×3, so a good player's last 15 seconds look visibly different from a beginner's. |
-| A public, comparable result | A Daily Seed shared by every cabinet, `?seed=` challenge links for head-to-head play, a per-seed Top-10 board, and an exportable 1200×630 score card. |
-| Booth staff aren't developers | Kiosk Mode (`K`) hides dev chrome and returns to attract after 20 s idle. Fullscreen is `F`. Audio starts only after a user gesture, and the demo bot never makes sound. |
+| A public, comparable result | A Daily Seed shared by every cabinet, `?seed=` challenge links for head-to-head play, a local Top 5 ladder per event and seed, and a downloadable 1200×675 result card. |
+| Booth staff aren't developers | `?booth=1` opens the broadcast attract layout with Kiosk Mode on: dev chrome is hidden and the cabinet returns to attract after 20 s idle. `K` toggles Kiosk Mode, `F` goes fullscreen. Audio starts only after a user gesture, and the demo bot never makes sound. |
 
 ### Counter-play matrix
 

@@ -285,6 +285,54 @@ kbd {
 .modes button.sel + button { border-left: 0; }
 .modes button.sel .k { color: var(--blue); }
 .modes .hint { display: flex; align-items: center; gap: 6px; margin-left: 12px; font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em; color: var(--faint); }
+.modes button.boothlink { width: 112px; margin-left: 16px; }
+.modes button.boothlink:hover { border-color: var(--chalk); }
+.modes button.boothlink.done { border-color: var(--mint); }
+.modes button.boothlink.done .k { color: var(--mint); }
+.title .link-out { margin-top: 8px; font-family: var(--mono); font-size: 10px; }
+
+/* booth mode: a broadcast layout that leaves the arena to the live autopilot */
+.attract.booth {
+  background:
+    linear-gradient(180deg, rgba(10, 13, 18, 0.9) 0%, rgba(10, 13, 18, 0.62) 18%, rgba(10, 13, 18, 0) 32%),
+    linear-gradient(0deg, rgba(10, 13, 18, 0.72) 0%, rgba(10, 13, 18, 0.36) 18%, rgba(10, 13, 18, 0) 30%);
+}
+.booth .rec { left: 24px; }
+.booth-title { position: absolute; top: 18px; left: 50%; width: 620px; text-align: center; transform: translateX(-50%); }
+.booth-title h1 {
+  margin: 10px 0 2px;
+  font-size: 96px;
+  font-weight: 700;
+  line-height: 0.94;
+  letter-spacing: -0.035em;
+  /* hard-edged extrusion: solid 3D lettering, no blur */
+  text-shadow: 0 2px 0px rgba(0, 0, 0, 0.9), 0 4px 0px rgba(0, 0, 0, 0.8), 0 6px 0px rgba(0, 0, 0, 0.7), 0 14px 28px rgba(0, 0, 0, 0.6);
+}
+.booth-title h2 { font-family: var(--mono); font-size: 20px; font-weight: 600; letter-spacing: 0.3em; }
+.booth-title h2 span { color: var(--blue); }
+.booth-ladder { position: absolute; top: 22px; right: 24px; width: 268px; cursor: default; }
+.booth-prompt {
+  position: absolute;
+  /* sits just above the canvas minimap however the 16:9 arena is letterboxed */
+  bottom: calc(max(15%, (100% - 56.25vw) / 2 + 8.4375vw) + 4px);
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.booth-prompt .cta { height: 56px; margin-top: 0; padding: 0 30px; font-size: 18px; }
+.booth-brief {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  background: rgba(10, 13, 18, 0.86);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--dim);
+}
 
 /* booth control strip: one keycap group per action, readable in a glance */
 .kit {
@@ -338,6 +386,19 @@ kbd {
   font-weight: 600;
   letter-spacing: 0.14em;
 }
+.board-sub {
+  overflow: hidden;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(0, 174, 239, 0.08);
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--blue);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .board ol { list-style: none; }
 .board li {
   display: grid;
@@ -357,6 +418,9 @@ kbd {
 .board li .rk { text-align: right; font-weight: 700; font-size: 11px; }
 .board li.me { background: rgba(0, 174, 239, 0.14); box-shadow: inset 2px 0 0 var(--blue); }
 .board li.me .tag { color: var(--blue); }
+.board li.open .tag,
+.board li.open .sc { color: var(--faint); }
+.board li.open .sc { font-size: 9px; letter-spacing: 0.14em; }
 
 .legend {
   margin-top: 14px;
@@ -451,26 +515,42 @@ kbd {
 .stat { display: flex; flex-direction: column; gap: 6px; padding: 12px 0 13px; border-bottom: 1px solid var(--line); }
 .stat .k { font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em; color: var(--dim); white-space: nowrap; }
 .stat .v { font-family: var(--mono); font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
-.col-board { padding: 16px !important; }
+.col-board { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; padding: 16px !important; }
 .col-board .board li { height: 27px; font-size: 12px; }
 
 .card-f { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 20px; border-top: 1px solid var(--line); white-space: nowrap; }
-.tagentry { display: flex; align-items: center; gap: 12px; }
+.tagentry { display: flex; flex-direction: column; gap: 7px; }
 .tagentry .k { font-family: var(--mono); font-size: 10px; letter-spacing: 0.16em; color: var(--dim); }
-.tagentry .hint { font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; color: var(--faint); }
+.tagentry .hint { font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; color: var(--faint); white-space: nowrap; }
+.tagrow { display: flex; align-items: stretch; justify-content: space-between; gap: 10px; }
+.lock {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1px solid var(--blue);
+  background: rgba(0, 174, 239, 0.1);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+.lock:disabled { border-color: var(--line); background: none; opacity: 0.45; cursor: default; }
 .slots { display: flex; gap: 6px; }
 .slot {
   display: grid;
   place-items: center;
   width: 38px;
-  height: 50px;
+  height: 46px;
   border: 1px solid var(--line);
   border-bottom: 2px solid var(--faint);
   font-family: var(--mono);
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 700;
 }
 .slot.cur { border-bottom-color: var(--blue); animation: caret 1s steps(2, jump-none) infinite; }
+.slot:disabled { cursor: default; }
 
 .actions { display: flex; gap: 8px; }
 .actions button {
@@ -496,7 +576,11 @@ kbd {
 .actions button.primary kbd { color: var(--carbon); border-color: rgba(10, 13, 18, 0.45); }
 /* fixed width: swapping to COPIED never shifts the row */
 .actions button.share { justify-content: center; width: 176px; }
-.actions button.share.done { border-color: var(--mint); color: var(--mint); }
+.actions button.share.done,
+.actions button.copy.done { border-color: var(--mint); color: var(--mint); }
+.actions button.copy { justify-content: center; width: 128px; }
+.keys-hint { font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; color: var(--faint); }
+.keys-hint b { font-weight: 700; color: var(--chalk); }
 /* 60-second Match Telemetry sparkline */
 .card-t { padding: 12px 20px 10px; border-top: 1px solid var(--line); font-family: var(--mono); }
 .tl-h { position: relative; display: flex; align-items: center; gap: 18px; height: 14px; margin-bottom: 6px; font-size: 9px; line-height: 14px; letter-spacing: 0.14em; color: var(--dim); white-space: nowrap; }
@@ -550,7 +634,7 @@ kbd {
 .tl-axis span { position: absolute; top: 0; white-space: nowrap; }
 
 .idle { padding: 8px 20px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10px; letter-spacing: 0.16em; color: var(--amber); }
-.link-out span { margin-left: 8px; letter-spacing: 0; color: var(--chalk); user-select: text; word-break: break-all; }
+.link-out span { margin-left: 8px; letter-spacing: 0; color: var(--chalk); user-select: text; word-break: break-all; white-space: pre-wrap; }
 
 /* ------------------------------------------------------------- dock */
 

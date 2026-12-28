@@ -1,6 +1,6 @@
 /**
- * 60-second Match Telemetry sparkline geometry. Pure: the Match Report SVG and
- * the 1200×630 PNG score card both draw from the same projected points.
+ * 60-second Match Telemetry sparkline geometry and replay readout for the
+ * Match Report SVG. Pure.
  */
 import type { TelemetryEvent, TelemetrySample } from './types';
 

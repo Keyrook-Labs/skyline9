@@ -27,6 +27,10 @@ export const PAD_BUTTON = {
   RT: 7,
   BACK: 8,
   START: 9,
+  UP: 12,
+  DOWN: 13,
+  LEFT: 14,
+  RIGHT: 15,
 } as const;
 
 /** The subset of the DOM `Gamepad` this module reads (lets tests pass plain objects). */
@@ -58,14 +62,26 @@ export interface PadButtons {
   confirm: boolean;
 }
 
+/** Match Report inputs: Start rematches at once, the D-pad dials initials and X locks them. */
+export interface PadMenu {
+  start: boolean;
+  up: boolean;
+  down: boolean;
+  left: boolean;
+  right: boolean;
+  lock: boolean;
+}
+
 export interface PadIntent {
   move: Vec;
   /** Right stick after the deadzone; (0, 0) when untouched. */
   aim: Vec;
   buttons: PadButtons;
+  menu: PadMenu;
 }
 
 const NO_BUTTONS: PadButtons = { fire: false, smoke: false, flash: false, confirm: false };
+const NO_MENU: PadMenu = { start: false, up: false, down: false, left: false, right: false, lock: false };
 
 const held = (pad: PadLike, i: number): boolean => {
   const b = pad.buttons[i];
@@ -74,7 +90,7 @@ const held = (pad: PadLike, i: number): boolean => {
 
 /** Map one gamepad snapshot onto SKYLINE 9 controls. */
 export function readPad(pad: PadLike | null | undefined): PadIntent {
-  if (!pad || !pad.connected) return { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, buttons: { ...NO_BUTTONS } };
+  if (!pad || !pad.connected) return { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, buttons: { ...NO_BUTTONS }, menu: { ...NO_MENU } };
   const ax = (i: number) => pad.axes[i] ?? 0;
   return {
     move: radialDeadzone(ax(0), ax(1)),
@@ -84,6 +100,14 @@ export function readPad(pad: PadLike | null | undefined): PadIntent {
       smoke: held(pad, PAD_BUTTON.LB) || held(pad, PAD_BUTTON.X),
       flash: held(pad, PAD_BUTTON.RB) || held(pad, PAD_BUTTON.Y),
       confirm: held(pad, PAD_BUTTON.START) || held(pad, PAD_BUTTON.A),
+    },
+    menu: {
+      start: held(pad, PAD_BUTTON.START),
+      up: held(pad, PAD_BUTTON.UP),
+      down: held(pad, PAD_BUTTON.DOWN),
+      left: held(pad, PAD_BUTTON.LEFT),
+      right: held(pad, PAD_BUTTON.RIGHT),
+      lock: held(pad, PAD_BUTTON.X),
     },
   };
 }
@@ -103,14 +127,24 @@ export function pickPad<T extends PadLike & { readonly mapping?: string }>(pads:
 export interface PadFrame extends PadIntent {
   /** Buttons that went down this poll (edge-triggered abilities and menu confirm). */
   pressed: PadButtons;
+  menuPressed: PadMenu;
   /** Any stick outside the deadzone or any mapped button held. */
   active: boolean;
 }
 
-/** Edge detection between two polls. Pass the returned `buttons` back in as `prev` next frame. */
-export function padStep(prev: PadButtons, pad: PadLike | null | undefined): PadFrame {
+/** Edge detection between two polls. Pass the returned `buttons` and `menu` back in next frame. */
+export function padStep(prev: PadButtons, pad: PadLike | null | undefined, prevMenu: PadMenu = NO_MENU): PadFrame {
   const intent = readPad(pad);
   const b = intent.buttons;
+  const m = intent.menu;
+  const menuPressed: PadMenu = {
+    start: m.start && !prevMenu.start,
+    up: m.up && !prevMenu.up,
+    down: m.down && !prevMenu.down,
+    left: m.left && !prevMenu.left,
+    right: m.right && !prevMenu.right,
+    lock: m.lock && !prevMenu.lock,
+  };
   const pressed: PadButtons = {
     fire: b.fire && !prev.fire,
     smoke: b.smoke && !prev.smoke,
@@ -118,11 +152,12 @@ export function padStep(prev: PadButtons, pad: PadLike | null | undefined): PadF
     confirm: b.confirm && !prev.confirm,
   };
   const active =
-    intent.move.x !== 0 || intent.move.y !== 0 || intent.aim.x !== 0 || intent.aim.y !== 0 || b.fire || b.smoke || b.flash || b.confirm;
-  return { ...intent, pressed, active };
+    intent.move.x !== 0 || intent.move.y !== 0 || intent.aim.x !== 0 || intent.aim.y !== 0 || b.fire || b.smoke || b.flash || b.confirm || Object.values(m).some(Boolean);
+  return { ...intent, pressed, menuPressed, active };
 }
 
 export const releasedButtons = (): PadButtons => ({ ...NO_BUTTONS });
+export const releasedMenu = (): PadMenu => ({ ...NO_MENU });
 
 /**
  * Resolve the reticle in world space:

@@ -1,9 +1,9 @@
 /**
- * Booth Top-10 leaderboard persisted in localStorage, partitioned by seed so
- * Daily Seed runs only compete with runs on the same wave schedule.
+ * Local Event Ladder: the Top 5 booth runs, persisted in localStorage and keyed
+ * by event label + seed, so runs only compete with runs on the same wave
+ * schedule at the same event. Only real runs from this cabinet appear on it.
  */
 import { rankFor } from './engine';
-import { hashString, mulberry32 } from './prng';
 import type { Rank } from './types';
 
 export interface BoardEntry {
@@ -15,7 +15,6 @@ export interface BoardEntry {
   accuracy: number;
   /** epoch ms */
   at: number;
-  rival?: boolean;
 }
 
 export interface KeyValueStore {
@@ -24,8 +23,11 @@ export interface KeyValueStore {
 }
 
 export const STORAGE_KEY = 'skyline9.booth.v1';
-export const BOARD_SIZE = 10;
+export const BOARD_SIZE = 5;
 export const OPEN_PARTITION = 'OPEN-PLAY';
+
+/** Ladder key for a sanitized event label and a seed partition. A label can't contain `|`. */
+export const ladderPartition = (event: string, seed: string): string => `${event}|${seed}`;
 
 /** Score desc, then earliest run first, then tag alphabetically. */
 export function sortEntries(entries: ReadonlyArray<BoardEntry>): BoardEntry[] {
@@ -60,65 +62,43 @@ export function sanitizeEventLabel(raw: string | null | undefined): string {
   return clean || DEFAULT_EVENT_LABEL;
 }
 
-const RIVAL_TAGS = ['SKY', 'ACE', 'FOX', 'PIX', 'MAX', 'DUB', 'OKO', 'WAV', 'TEK', 'NIM', 'BYT', 'KOA'];
-
-/** Pre-seeded booth rivals, deterministic per partition so every cabinet shows the same board. */
-export function rivalsFor(partition: string): BoardEntry[] {
-  const rng = mulberry32(hashString(`rivals:${partition}`));
-  const tags = [...RIVAL_TAGS];
-  const out: BoardEntry[] = [];
-  const base = Date.UTC(2026, 0, 1);
-  const ladder = [31800, 24600, 19200, 15400, 11800, 8700, 5900];
-  ladder.forEach((s, i) => {
-    const pick = tags.splice(Math.floor(rng() * tags.length), 1)[0];
-    const score = Math.round((s + (rng() - 0.5) * 1800) / 10) * 10;
-    out.push({
-      tag: pick,
-      score,
-      rank: rankFor(score),
-      partition,
-      peakCombo: Math.round(8 + (ladder.length - i) * 5 + rng() * 6),
-      accuracy: Math.round((0.42 + rng() * 0.35) * 100) / 100,
-      at: base + i * 60_000,
-      rival: true,
-    });
-  });
-  return out;
-}
-
+/** Stored entries are untrusted: bad tags or scores are dropped and ranks recomputed. */
 function readAll(store: KeyValueStore): BoardEntry[] {
   try {
     const raw = store.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (e): e is BoardEntry =>
-        typeof e === 'object' &&
-        e !== null &&
-        typeof (e as BoardEntry).tag === 'string' &&
-        typeof (e as BoardEntry).score === 'number' &&
-        typeof (e as BoardEntry).partition === 'string',
-    );
+    return parsed.flatMap((item: unknown) => {
+      if (typeof item !== 'object' || item === null) return [];
+      const e = item as Partial<BoardEntry>;
+      const tag = typeof e.tag === 'string' ? sanitizeTag(e.tag) : null;
+      if (!tag || typeof e.partition !== 'string' || typeof e.score !== 'number' || !Number.isFinite(e.score) || e.score < 0) return [];
+      const score = Math.round(e.score);
+      return [
+        { tag, score, rank: rankFor(score), partition: e.partition, peakCombo: Number(e.peakCombo) || 0, accuracy: Number(e.accuracy) || 0, at: Number(e.at) || 0 },
+      ];
+    });
   } catch {
     return [];
   }
 }
 
-/** Top entries for a partition: saved runs merged with the pre-seeded rivals. */
+/** The best runs saved under one ladder key. */
 export function loadBoard(store: KeyValueStore, partition: string, size = BOARD_SIZE): BoardEntry[] {
-  const mine = readAll(store).filter((e) => e.partition === partition);
-  return sortEntries([...mine, ...rivalsFor(partition)]).slice(0, size);
+  return sortEntries(readAll(store).filter((e) => e.partition === partition)).slice(0, size);
 }
 
-/** Persist a run. Returns the updated board and the 1-based position (0 if off the board). */
+/** Persist a run. Returns the updated board and the 1-based position (0 if off the board or the tag is invalid). */
 export function saveEntry(
   store: KeyValueStore,
   entry: BoardEntry,
   size = BOARD_SIZE,
 ): { board: BoardEntry[]; position: number } {
+  const tag = sanitizeTag(entry.tag);
+  if (!tag) return { board: loadBoard(store, entry.partition, size), position: 0 };
   const all = readAll(store);
-  all.push(entry);
+  all.push({ ...entry, tag });
   // keep storage bounded: best 50 per partition
   const byPart = new Map<string, BoardEntry[]>();
   for (const e of all) byPart.set(e.partition, [...(byPart.get(e.partition) ?? []), e]);
@@ -129,7 +109,7 @@ export function saveEntry(
     /* storage full or blocked: board still works in-memory */
   }
   const board = loadBoard({ getItem: () => JSON.stringify(trimmed), setItem: () => undefined }, entry.partition, size);
-  const idx = board.findIndex((e) => e.at === entry.at && e.tag === entry.tag && e.score === entry.score);
+  const idx = board.findIndex((e) => e.at === entry.at && e.tag === tag && e.score === Math.round(entry.score));
   return { board, position: idx + 1 };
 }
 

@@ -7,21 +7,21 @@ This page records what in the repository supports a JetBrains IDE workflow, and 
 | File | Purpose |
 | --- | --- |
 | `.idea/runConfigurations/Dev_Server.xml` | npm run configuration **Dev Server** → `npm run dev` (Vite on http://localhost:5173) |
-| `.idea/runConfigurations/Run_Tests.xml` | npm run configuration **Run Tests** → `npm test` (Vitest, 93 tests) |
+| `.idea/runConfigurations/Run_Tests.xml` | npm run configuration **Run Tests** → `npm test` (Vitest, 108 tests) |
 | `.idea/runConfigurations/Build_Pages.xml` | npm run configuration **Build Pages** → `npm run build:pages` (static bundle in `docs/`) |
-| `.junie/guidelines.md` | Project rules for Junie and other agents: determinism, 1280×800 fit, palette, score card safe area, original IP |
+| `.junie/guidelines.md` | Project rules for Junie and other agents: determinism, 1280×800 fit, palette, match card safe area, original IP |
 | `.gitignore` | Ignores personal `.idea/` state but keeps `.idea/runConfigurations/` shared |
 
 Open the folder in WebStorm, IntelliJ IDEA Ultimate or Rider (with the JavaScript plugin). The three configurations appear in the Run widget with no setup beyond `npm install`.
 
 ## Suggested loop
 
-1. **Run Tests** in the Run widget. Vitest prints the suite per `describe` block (gamepad, telemetry, score card layout, CSS hygiene, and so on).
+1. **Run Tests** in the Run widget. Vitest prints the suite per `describe` block (gamepad, telemetry, match card layout, CSS hygiene, and so on).
 2. **Dev Server**, then open `http://localhost:5173/?preview=results` to jump straight to a bot-played Match Report with the 60-second telemetry sparkline, or `?warm=12&event=GDC+2027` to check the attract screen with a booth label.
 3. Plug in an Xbox or DualSense controller; the `PAD` slot in the dock lights up after the first button press (browsers expose a pad only after input).
 4. **Build Pages** before pushing, so `docs/` matches the source.
 
-When asking Junie or the AI Assistant for a change, point it at `.junie/guidelines.md`. The rules that matter most are: keep `engine.ts` free of DOM and clock access, keep input translation in `App.tsx`, and add a test for every new score card element.
+When asking Junie or the AI Assistant for a change, point it at `.junie/guidelines.md`. The rules that matter most are: keep `engine.ts` free of DOM and clock access, keep input translation in `App.tsx`, and add a test for every new match card element.
 
 ## Entrant notes (fill in before submission)
 

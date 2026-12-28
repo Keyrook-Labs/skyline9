@@ -301,7 +301,7 @@ export function createGame(config: GameConfig, opts: CreateOptions = {}): GameSt
     stats: emptyStats(),
     events: [],
     result: null,
-    telemetry: [{ t: 0, minRelay: 100, avgRelay: 100, combo: 0, mult: 1, events: [] }],
+    telemetry: [{ t: 0, minRelay: 100, avgRelay: 100, combo: 0, mult: 1, score: 0, threat: 0, events: [] }],
     telemetryPending: [],
     telemetryPeakMult: 1,
   };
@@ -900,6 +900,8 @@ function pushSample(s: GameState, t: number): void {
     avgRelay: round1(sum / s.relays.length),
     combo: s.combo,
     mult: Math.max(s.telemetryPeakMult, s.multiplier),
+    score: s.score,
+    threat: s.enemies.length,
     events: s.telemetryPending,
   });
   s.telemetryPending = [];
@@ -928,6 +930,7 @@ function finish(s: GameState, survived: boolean): void {
   const perfectHoldBonus = perfectHold ? TUNING.perfectHoldBonus : 0;
   const baseScore = s.score;
   s.score = baseScore + integrityBonus + perfectHoldBonus;
+  s.telemetry[s.telemetry.length - 1].score = s.score;
   const result: MatchResult = {
     score: s.score,
     baseScore,
@@ -963,9 +966,29 @@ export function simulate(
 
 // ------------------------------------------------------------ attract bot
 
+/** Cover search rings, nearest first; with 30° steps the choice is deterministic. */
+const DODGE_RADII = [60, 110, 170, 230] as const;
+/** Seconds the autopilot holds each relay while nothing is attacking. */
+const PATROL_LEG = 3;
+
+/** A point the drone can fly straight to that puts a cover wall between it and `threat`, or null. */
+export function coverPoint(from: Vec, threat: Vec, margin: number = TUNING.playerRadius): Vec | null {
+  for (const r of DODGE_RADII) {
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      const c = { x: from.x + Math.cos(a) * r, y: from.y + Math.sin(a) * r };
+      if (c.x < margin || c.y < margin || c.x > WORLD.w - margin || c.y > WORLD.h - margin) continue;
+      if (wallsClear(from, c) && !wallsClear(threat, c)) return c;
+    }
+  }
+  return null;
+}
+
 /**
  * Deterministic Attract Mode autopilot. A pure function of state, so a demo
- * loop replays identically and can be asserted on in tests.
+ * loop replays identically and can be asserted on in tests. It smokes or ducks
+ * sniper locks, flashes shields and tethers, chains kills, and rotates between
+ * the relays when they are quiet.
  */
 export function botInput(s: GameState): InputFrame {
   const p = s.player;
@@ -1017,10 +1040,16 @@ export function botInput(s: GameState): InputFrame {
     input.fire = true;
   }
 
-  // 4. Move: grab cores, otherwise guard the most pressured relay.
+  // 4. Move: dodge a lock it can't smoke, grab cores, otherwise guard or patrol the relays.
   let goal: Vec;
+  const hunter =
+    p.smokeCd > 0
+      ? s.enemies.filter((e) => e.kind === 'sniper' && e.lockTarget === 'player').sort((a, b) => b.lock - a.lock)[0]
+      : undefined;
+  const cover = hunter ? coverPoint(p.pos, hunter.pos) : null;
   const core = s.cores.find((c) => dist(c.pos, p.pos) < 520);
-  if (core) goal = core.pos;
+  if (cover) goal = cover;
+  else if (core) goal = core.pos;
   else {
     let worst = 0;
     let worstVal = -Infinity;
@@ -1033,15 +1062,17 @@ export function botInput(s: GameState): InputFrame {
         worst = i;
       }
     });
+    const live = s.relays.flatMap((r, i) => (r.breached ? [] : [i]));
+    if (live.length && s.enemies.every((e) => e.kind === 'sniper')) worst = live[Math.floor(s.t / PATROL_LEG) % live.length];
     const r = s.relays[worst].pos;
     const sway = Math.sin(s.t * 1.3) * 70;
     goal = { x: r.x + sway, y: r.y - 70 + Math.cos(s.t * 0.9) * 30 };
   }
   const way = steerPoint(p.pos, goal, p.radius);
   const d = dist(way, p.pos);
-  if (d > 14) {
+  if (d > (cover ? 4 : 14)) {
     const m = norm(sub(way, p.pos));
-    const f = clamp(d / 80, 0.35, 1);
+    const f = cover ? 1 : clamp(d / 80, 0.35, 1);
     input.moveX = m.x * f;
     input.moveY = m.y * f;
   }
