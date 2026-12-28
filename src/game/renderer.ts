@@ -12,6 +12,7 @@ import {
   WORLD,
   raycast,
 } from './arena';
+import { shakeAmplitude } from './a11y';
 import { MODE_NAMES, TUNING, isPiercing } from './engine';
 import type { Enemy, GameEvent, GameState, Vec } from './types';
 
@@ -25,6 +26,34 @@ export const PALETTE = {
   mint: '#18D49E',
   wall: '#182030',
 } as const;
+
+export type Palette = Readonly<Record<keyof typeof PALETTE, string>>;
+
+/** The Okabe-Ito colorblind-safe hues (Color Universal Design). */
+export const OKABE_ITO = {
+  orange: '#E69F00',
+  skyBlue: '#56B4E9',
+  bluishGreen: '#009E73',
+  yellow: '#F0E442',
+  blue: '#0072B2',
+  vermillion: '#D55E00',
+  reddishPurple: '#CC79A7',
+} as const;
+
+/**
+ * Accessibility mode: sky blue for you and your wins, vermillion for hostiles,
+ * yellow-gold for warnings and bonuses. No meaning rests on red against green.
+ * styles.css mirrors these under `.cab.is-a11y`.
+ */
+export const CB_PALETTE: Palette = {
+  ...PALETTE,
+  blue: OKABE_ITO.skyBlue,
+  mint: OKABE_ITO.skyBlue,
+  crimson: OKABE_ITO.vermillion,
+  amber: OKABE_ITO.yellow,
+};
+
+export const paletteFor = (a11y: boolean): Palette => (a11y ? CB_PALETTE : PALETTE);
 
 export const MONO = '"JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 export const DISPLAY = '"Space Grotesk", "Helvetica Neue", Helvetica, Arial, sans-serif';
@@ -100,7 +129,7 @@ export interface ReticleHud {
  * Arc Flash (right), railshot pip (bottom). Null outside live play, so Attract
  * Mode and the Match Report stay clean.
  */
-export function reticleHud(s: GameState, attract: boolean): ReticleHud | null {
+export function reticleHud(s: GameState, attract: boolean, palette: Palette = PALETTE): ReticleHud | null {
   if (attract || s.phase !== 'playing') return null;
   const p = s.player;
   const arc = (cd: number, max: number, color: string): AbilityArc => ({
@@ -113,10 +142,10 @@ export function reticleHud(s: GameState, attract: boolean): ReticleHud | null {
   const pierce = isPiercing(s);
   const suppressed = p.suppressed > 0;
   const fireMax = p.overdrive > 0 ? TUNING.fireIntervalOverdrive : TUNING.fireInterval;
-  const rail = arc(p.fireCd, fireMax, suppressed ? PALETTE.crimson : pierce ? PALETTE.amber : PALETTE.blue);
+  const rail = arc(p.fireCd, fireMax, suppressed ? palette.crimson : pierce ? palette.amber : palette.blue);
   return {
-    smoke: arc(p.smokeCd, TUNING.smokeCooldown, locked ? PALETTE.crimson : PALETTE.mint),
-    flash: arc(p.flashCd, TUNING.flashCooldown, PALETTE.blue),
+    smoke: arc(p.smokeCd, TUNING.smokeCooldown, locked ? palette.crimson : palette.mint),
+    flash: arc(p.flashCd, TUNING.flashCooldown, palette.blue),
     rail: { ...rail, ready: rail.ready && !suppressed, pierce },
   };
 }
@@ -179,6 +208,8 @@ export class Renderer {
   private whiteout = 0;
   private beatPulse = 0;
   private clock = 0;
+  private a11y = false;
+  private palette: Palette = PALETTE;
 
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -203,6 +234,33 @@ export class Renderer {
     this.oy = (h - WORLD.h * this.k) / 2;
     this.staticLayer = this.buildStatic();
     this.wallLayer = this.buildWalls();
+  }
+
+  /** Colorblind palette, distinct hostile shapes, bold reticle, damped shake and no flashing. */
+  setAccessibility(on: boolean): void {
+    if (on === this.a11y) return;
+    this.a11y = on;
+    this.palette = paletteFor(on);
+    this.resize(true); // the cached floor and wall layers carry palette colours
+  }
+
+  /** Overdrive bolt and flash colours follow the palette too. */
+  private get gold(): string {
+    return this.a11y ? this.palette.amber : GOLD;
+  }
+
+  private get arcBlue(): string {
+    return this.a11y ? this.palette.blue : ARC;
+  }
+
+  /** A blink: held steady (on) in reduced motion, so the cue stays without strobing. */
+  private blink(hz: number): boolean {
+    return this.a11y || Math.floor(this.clock * hz) % 2 === 0;
+  }
+
+  /** Cosmetic oscillation; 0 in reduced motion. */
+  private wave(phase: number): number {
+    return this.a11y ? 0 : Math.sin(phase);
   }
 
   /** Convert client (mouse) coordinates to world coordinates. */
@@ -300,15 +358,15 @@ export class Renderer {
   }
 
   consume(events: ReadonlyArray<GameEvent>): void {
-    const C = PALETTE;
+    const C = this.palette;
     for (const ev of events) {
       switch (ev.type) {
         case 'shot': {
-          const col = ev.pierce ? GOLD : C.blue;
+          const col = ev.pierce ? this.gold : C.blue;
           // afterimage streak that lingers after the hitscan trace and decays tail-first
           this.particles.push({ kind: 'streak', x: ev.a.x, y: ev.a.y, vx: 0, vy: 0, x2: ev.b.x, y2: ev.b.y, life: 0.42, max: 0.42, color: col, size: ev.pierce ? 4 : 3, text: '' });
           this.particles.push({ kind: 'ring', x: ev.b.x, y: ev.b.y, vx: 0, vy: 0, x2: 0, y2: 0, life: 0.26, max: 0.26, color: col, size: ev.pierce ? 22 : 14, text: '' });
-          this.spark(ev.b.x, ev.b.y, Math.atan2(ev.a.y - ev.b.y, ev.a.x - ev.b.x), 1.4, ev.pierce ? 5 : 3, ev.pierce ? GOLD : C.chalk, 260);
+          this.spark(ev.b.x, ev.b.y, Math.atan2(ev.a.y - ev.b.y, ev.a.x - ev.b.x), 1.4, ev.pierce ? 5 : 3, ev.pierce ? this.gold : C.chalk, 260);
           break;
         }
         case 'hit':
@@ -339,7 +397,7 @@ export class Renderer {
           break;
         case 'flash':
           this.shake = Math.max(this.shake, 2);
-          this.ring(ev.pos.x, ev.pos.y, 34, ARC, 0.3);
+          this.ring(ev.pos.x, ev.pos.y, 34, this.arcBlue, 0.3);
           break;
         case 'stun':
           this.ring(ev.pos.x, ev.pos.y, 22, C.blue, 0.3);
@@ -414,7 +472,7 @@ export class Renderer {
 
   /** Lit titanium stage floor: plates, embossed sector seams, relay pads, vignette. */
   private buildStatic(): HTMLCanvasElement {
-    const C = PALETTE;
+    const C = this.palette;
     const [c, g, k] = this.layer();
     if (!g) return c;
     const hair = 1 / k;
@@ -638,7 +696,7 @@ export class Renderer {
 
   /** 2.5D extruded cover walls: cast shadow, side faces, brushed slate cap, hatching, bevel. */
   private buildWalls(): HTMLCanvasElement {
-    const C = PALETTE;
+    const C = this.palette;
     const [c, g] = this.layer();
     if (!g) return c;
     const D = 4; // extrusion depth (shadow + side face offset)
@@ -733,7 +791,7 @@ export class Renderer {
   // ------------------------------------------------------------------- draw
 
   draw(s: GameState, view: ViewOptions): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     const dt = Math.min(0.05, view.frameDt);
     this.clock += dt;
@@ -745,8 +803,9 @@ export class Renderer {
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.fillStyle = C.carbon;
     g.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    const sx = (Math.random() - 0.5) * this.shake * 2;
-    const sy = (Math.random() - 0.5) * this.shake * 2;
+    const amp = shakeAmplitude(this.shake, this.a11y);
+    const sx = (Math.random() - 0.5) * amp * 2;
+    const sy = (Math.random() - 0.5) * amp * 2;
     const k = this.k * this.dpr;
     g.setTransform(k, 0, 0, k, (this.ox + sx) * this.dpr, (this.oy + sy) * this.dpr);
     if (this.staticLayer) g.drawImage(this.staticLayer, 0, 0, WORLD.w, WORLD.h);
@@ -772,7 +831,7 @@ export class Renderer {
 
   /** Architectural floor spotlights under each relay: cyan when healthy, crimson pulse under fire, dead metal once breached. */
   private drawRelayFloor(s: GameState, dt: number): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     s.relays.forEach((r, i) => {
       const { x, y } = r.pos;
@@ -799,16 +858,16 @@ export class Renderer {
           g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
         }
         g.stroke();
-        const ember = 0.05 + Math.max(0, Math.sin(this.clock * 2.3 + i)) * 0.06;
+        const ember = 0.05 + Math.max(0, this.wave(this.clock * 2.3 + i)) * 0.06;
         this.bloom(x, y, 60, C.crimson, ember);
         return;
       }
       const health = r.integrity / 100;
-      const breathe = 0.85 + Math.sin(this.clock * 1.6 + i * 2.1) * 0.15;
+      const breathe = 0.85 + this.wave(this.clock * 1.6 + i * 2.1) * 0.15;
       this.bloom(x, y, 170, C.blue, (0.26 + health * 0.26) * breathe * (1 - heat * 0.7));
       this.bloom(x, y, 70, C.blue, (0.2 + health * 0.16) * (1 - heat * 0.6));
-      const crit = r.integrity <= 30 ? 0.35 + Math.max(0, Math.sin(this.clock * 6 + i)) * 0.25 : 0;
-      const red = Math.max(heat * (0.55 + Math.sin(this.clock * 18) * 0.25), crit);
+      const crit = r.integrity <= 30 ? 0.35 + Math.max(0, this.wave(this.clock * 6 + i)) * 0.25 : 0;
+      const red = Math.max(heat * (0.55 + this.wave(this.clock * 18) * 0.25), crit);
       if (red > 0) {
         this.bloom(x, y, 140, C.crimson, red * 0.55);
         this.bloom(x, y, 60, C.crimson, red * 0.4);
@@ -817,7 +876,7 @@ export class Renderer {
   }
 
   private drawRelays(s: GameState): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     for (const r of s.relays) {
       const { x, y } = r.pos;
@@ -863,7 +922,7 @@ export class Renderer {
         g.beginPath();
         g.arc(x, y, 20, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * r.integrity) / 100);
         g.stroke();
-        const pulse = 1 + Math.sin(this.clock * 3 + x) * 0.08;
+        const pulse = 1 + this.wave(this.clock * 3 + x) * 0.08;
         this.bloom(x, y, 30 * pulse, col, 0.55);
         g.save();
         g.translate(x, y);
@@ -897,7 +956,7 @@ export class Renderer {
   }
 
   private drawJammerTethers(s: GameState): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     for (const e of s.enemies) {
       if (e.kind !== 'jammer' || !e.channeling || e.targetRelay < 0) continue;
@@ -923,7 +982,7 @@ export class Renderer {
   }
 
   private drawSniperBeams(s: GameState): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     for (const e of s.enemies) {
       if (e.kind !== 'sniper') continue;
@@ -949,7 +1008,7 @@ export class Renderer {
       const tp = e.lockTarget === 'player' ? s.player.pos : s.relays[e.lockTarget]?.pos;
       if (!tp) continue;
       const l = Math.min(1, e.lock);
-      const blink = l > 0.75 && Math.floor(this.clock * 20) % 2 === 0;
+      const blink = l > 0.75 && this.blink(20);
       const ang = Math.atan2(tp.y - e.pos.y, tp.x - e.pos.x);
       const nx = -Math.sin(ang);
       const ny = Math.cos(ang);
@@ -1002,11 +1061,11 @@ export class Renderer {
   }
 
   private drawCores(s: GameState): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     for (const c of s.cores) {
       const { x, y } = c.pos;
-      const urgent = c.ttl < 2 && Math.floor(this.clock * 8) % 2 === 0;
+      const urgent = c.ttl < 2 && this.blink(8);
       g.save();
       g.translate(x, y);
       g.rotate(this.clock * 1.6);
@@ -1031,7 +1090,7 @@ export class Renderer {
   }
 
   private drawEnemy(e: Enemy): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     const flash = e.hitFlash > 0;
     const body = flash ? C.chalk : C.crimson;
@@ -1049,7 +1108,8 @@ export class Renderer {
     g.save();
     g.rotate(e.facing);
     g.lineJoin = 'miter';
-    switch (e.kind) {
+    if (this.a11y) this.drawBoldHull(e, body);
+    else switch (e.kind) {
       case 'rusher':
         g.fillStyle = body;
         g.beginPath();
@@ -1090,7 +1150,7 @@ export class Renderer {
         g.strokeStyle = e.channeling ? C.amber : rgba(C.chalk, 0.4);
         g.lineWidth = 1.5;
         g.beginPath();
-        g.arc(0, 0, e.channeling ? 6 + Math.sin(this.clock * 12) * 2 : 6, 0, Math.PI * 2);
+        g.arc(0, 0, e.channeling ? 6 + this.wave(this.clock * 12) * 2 : 6, 0, Math.PI * 2);
         g.stroke();
         break;
       }
@@ -1108,24 +1168,7 @@ export class Renderer {
         g.stroke();
         g.fillStyle = body;
         g.fillRect(-4, -2, 10, 4);
-        if (e.shield) {
-          g.strokeStyle = C.chalk;
-          g.lineWidth = 4;
-          g.lineCap = 'butt';
-          g.beginPath();
-          g.arc(0, 0, 25, -1.13, 1.13);
-          g.stroke();
-        } else {
-          g.strokeStyle = rgba(C.amber, 0.8);
-          g.lineWidth = 2;
-          g.beginPath();
-          g.arc(0, 0, 25, -1.13, -0.55);
-          g.moveTo(Math.cos(-0.25) * 25, Math.sin(-0.25) * 25);
-          g.arc(0, 0, 25, -0.25, 0.2);
-          g.moveTo(Math.cos(0.55) * 25, Math.sin(0.55) * 25);
-          g.arc(0, 0, 25, 0.55, 1.13);
-          g.stroke();
-        }
+        this.drawShieldArc(e.shield);
         break;
       }
     }
@@ -1137,7 +1180,7 @@ export class Renderer {
         g.fillRect(-e.maxHp * 3 + i * 6, e.radius + 9, 4, 2);
       }
     }
-    if (e.kind === 'breacher' && e.exposed > 0 && Math.floor(this.clock * 6) % 2 === 0) {
+    if (e.kind === 'breacher' && e.exposed > 0 && this.blink(6)) {
       g.font = `700 10px ${MONO}`;
       g.fillStyle = C.amber;
       g.textAlign = 'center';
@@ -1157,8 +1200,99 @@ export class Renderer {
     g.restore();
   }
 
+  /** Breacher front shield: a solid chalk arc, broken into amber dashes once cracked. */
+  private drawShieldArc(up: boolean): void {
+    const C = this.palette;
+    const g = this.ctx;
+    g.lineCap = 'butt';
+    g.beginPath();
+    if (up) {
+      g.strokeStyle = C.chalk;
+      g.lineWidth = 4;
+      g.arc(0, 0, 25, -1.13, 1.13);
+    } else {
+      g.strokeStyle = rgba(C.amber, 0.8);
+      g.lineWidth = 2;
+      g.arc(0, 0, 25, -1.13, -0.55);
+      g.moveTo(Math.cos(-0.25) * 25, Math.sin(-0.25) * 25);
+      g.arc(0, 0, 25, -0.25, 0.2);
+      g.moveTo(Math.cos(0.55) * 25, Math.sin(0.55) * 25);
+      g.arc(0, 0, 25, 0.55, 1.13);
+    }
+    g.stroke();
+  }
+
+  /**
+   * Accessibility silhouettes, told apart by shape alone: rusher = solid
+   * triangle (3), sniper = long diamond (4), breacher = heavy pentagon (5),
+   * jammer = spoked hexagon (6). All wear a chalk keyline. Drawn in the
+   * enemy's local frame, facing +x.
+   */
+  private drawBoldHull(e: Enemy, body: string): void {
+    const C = this.palette;
+    const g = this.ctx;
+    const trace = (pts: ReadonlyArray<readonly [number, number]>) => {
+      g.beginPath();
+      pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      g.closePath();
+    };
+    const ngon = (n: number, r: number) => trace(Array.from({ length: n }, (_, i) => [Math.cos((i * 2 * Math.PI) / n) * r, Math.sin((i * 2 * Math.PI) / n) * r] as const));
+    /** Stroke the current path in the hostile colour inside a chalk keyline. */
+    const keyed = (width: number) => {
+      g.strokeStyle = C.chalk;
+      g.lineWidth = width + 2.5;
+      g.stroke();
+      g.strokeStyle = body;
+      g.lineWidth = width;
+      g.stroke();
+    };
+    switch (e.kind) {
+      case 'rusher':
+        trace([[15, 0], [-10, -12], [-10, 12]]);
+        g.strokeStyle = C.chalk;
+        g.lineWidth = 3;
+        g.stroke();
+        g.fillStyle = body;
+        g.fill();
+        break;
+      case 'sniper':
+        g.fillStyle = body;
+        g.fillRect(16, -1.5, 12, 3);
+        trace([[18, 0], [0, -9], [-15, 0], [0, 9]]);
+        keyed(2.5);
+        g.fillRect(-3, -3, 6, 6);
+        break;
+      case 'jammer':
+        ngon(6, 15);
+        keyed(3);
+        g.beginPath();
+        for (let i = 0; i < 3; i++) {
+          const a = (i * Math.PI) / 3;
+          g.moveTo(Math.cos(a) * 15, Math.sin(a) * 15);
+          g.lineTo(-Math.cos(a) * 15, -Math.sin(a) * 15);
+        }
+        g.strokeStyle = body;
+        g.lineWidth = 2;
+        g.stroke();
+        g.beginPath();
+        g.arc(0, 0, 5, 0, Math.PI * 2);
+        g.fillStyle = e.channeling ? C.amber : C.floor;
+        g.fill();
+        break;
+      case 'breacher':
+        ngon(5, 17);
+        g.fillStyle = body === C.chalk ? C.chalk : C.floor;
+        g.fill();
+        keyed(4);
+        g.fillStyle = body;
+        g.fillRect(-5, -3, 12, 6);
+        this.drawShieldArc(e.shield);
+        break;
+    }
+  }
+
   private drawSmokes(s: GameState): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     const puff = this.puff();
     for (const sm of s.smokes) {
@@ -1237,7 +1371,7 @@ export class Renderer {
   }
 
   private drawPlayer(s: GameState): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     const p = s.player;
     // aim line to first wall
@@ -1269,7 +1403,7 @@ export class Renderer {
     const speed = Math.hypot(p.vel.x, p.vel.y);
     if (speed > 12) {
       const back = Math.atan2(-p.vel.y, -p.vel.x);
-      const len = 14 + Math.min(1, speed / TUNING.playerSpeed) * 26 * (0.85 + Math.random() * 0.3);
+      const len = 14 + Math.min(1, speed / TUNING.playerSpeed) * 26 * (this.a11y ? 1 : 0.85 + Math.random() * 0.3);
       const bx = p.pos.x + Math.cos(back) * 6;
       const by = p.pos.y + Math.sin(back) * 6;
       const tx = bx + Math.cos(back) * len;
@@ -1291,7 +1425,7 @@ export class Renderer {
       g.globalCompositeOperation = 'source-over';
       this.bloom(bx, by, 16, C.blue, 0.5);
     }
-    this.bloom(p.pos.x, p.pos.y, 40, p.overdrive > 0 ? GOLD : C.blue, 0.22);
+    this.bloom(p.pos.x, p.pos.y, 40, p.overdrive > 0 ? this.gold : C.blue, 0.22);
 
     g.save();
     g.translate(p.pos.x, p.pos.y);
@@ -1304,13 +1438,13 @@ export class Renderer {
     g.stroke();
     g.setLineDash([]);
     if (p.overdrive > 0) {
-      g.strokeStyle = rgba(C.amber, 0.6 + Math.sin(this.clock * 20) * 0.3);
+      g.strokeStyle = rgba(C.amber, 0.6 + this.wave(this.clock * 20) * 0.3);
       g.lineWidth = 2;
       g.beginPath();
       g.arc(0, 0, 25, 0, Math.PI * 2);
       g.stroke();
     }
-    if (p.suppressed > 0 && Math.floor(this.clock * 16) % 2 === 0) {
+    if (p.suppressed > 0 && this.blink(16)) {
       g.strokeStyle = C.crimson;
       g.lineWidth = 2;
       g.beginPath();
@@ -1358,25 +1492,38 @@ export class Renderer {
 
   /** Aim crosshair and its cooldown arcs, drawn last so banners and vignettes never cover the aim. */
   private drawReticle(s: GameState, view: ViewOptions, dt: number): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
-    const hud = reticleHud(s, view.attract);
+    const hud = reticleHud(s, view.attract, this.palette);
     if (hud) {
       this.readyAge.smoke = hud.smoke.ready ? this.readyAge.smoke + dt : 0;
       this.readyAge.flash = hud.flash.ready ? this.readyAge.flash + dt : 0;
     }
     if (!view.cursor || view.attract) return;
     const { x, y } = view.cursor;
-    g.strokeStyle = C.chalk;
-    g.lineWidth = 1.5;
-    g.beginPath();
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-      g.moveTo(x + dx * 5, y + dy * 5);
-      g.lineTo(x + dx * 12, y + dy * 12);
+    const arms = (reach: number, width: number, style: string) => {
+      g.strokeStyle = style;
+      g.lineWidth = width;
+      g.beginPath();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        g.moveTo(x + dx * 5, y + dy * 5);
+        g.lineTo(x + dx * reach, y + dy * reach);
+      }
+      g.stroke();
+    };
+    if (this.a11y) {
+      // high contrast: thick chalk arms on a carbon keyline, gold centre block
+      arms(16, 6, C.carbon);
+      arms(15, 3, '#FFFFFF');
+      g.fillStyle = C.carbon;
+      g.fillRect(x - 4, y - 4, 8, 8);
+      g.fillStyle = C.amber;
+      g.fillRect(x - 2.5, y - 2.5, 5, 5);
+    } else {
+      arms(12, 1.5, C.chalk);
+      g.fillStyle = C.blue;
+      g.fillRect(x - 1.5, y - 1.5, 3, 3);
     }
-    g.stroke();
-    g.fillStyle = C.blue;
-    g.fillRect(x - 1.5, y - 1.5, 3, 3);
     if (!hud) return;
 
     this.drawAbilityArc(x, y, 'left', hud.smoke, this.readyAge.smoke);
@@ -1397,14 +1544,15 @@ export class Renderer {
 
   /** One ultra-thin arc that fills upward while recharging and fades to rest once ready. */
   private drawAbilityArc(x: number, y: number, side: 'left' | 'right', arc: AbilityArc, readyAge: number): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     const left = side === 'left';
     const foot = left ? Math.PI - ARC_HALF : ARC_HALF;
     const at = (f: number) => foot + (left ? 2 : -2) * ARC_HALF * f;
+    const weight = this.a11y ? 1.6 : 1;
     const stroke = (f: number, width: number, style: string) => {
       g.strokeStyle = style;
-      g.lineWidth = width;
+      g.lineWidth = width * weight;
       g.beginPath();
       g.arc(x, y, ARC_RADIUS, foot, at(f), !left);
       g.stroke();
@@ -1437,7 +1585,7 @@ export class Renderer {
   private drawActStinger(s: GameState, view: ViewOptions): void {
     const banner = s.actBanner;
     if (!banner || view.attract || s.phase !== 'playing') return;
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     const age = TUNING.actBannerSeconds - banner.ttl;
     const alpha = Math.min(1, age / 0.12, banner.ttl / 0.3);
@@ -1496,12 +1644,12 @@ export class Renderer {
   }
 
   private drawTraces(s: GameState): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     g.lineCap = 'round';
     for (const t of s.traces) {
       const a = Math.max(0, t.ttl / 0.14);
-      const halo = t.pierce ? GOLD : C.blue;
+      const halo = t.pierce ? this.gold : C.blue;
       const rim = t.pierce ? C.amber : C.blue;
       g.globalCompositeOperation = 'lighter';
       // bloom halo, outer to inner (overdrive bolts burn wider)
@@ -1527,7 +1675,7 @@ export class Renderer {
   }
 
   private drawPulses(s: GameState): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     for (const pu of s.pulses) {
       const p = 1 - pu.ttl / 0.35;
@@ -1536,9 +1684,9 @@ export class Renderer {
       const fade = 1 - p;
       // swept cone wash
       const wash = g.createRadialGradient(pu.pos.x, pu.pos.y, 10, pu.pos.x, pu.pos.y, r);
-      wash.addColorStop(0, rgba(ARC, 0));
+      wash.addColorStop(0, rgba(this.arcBlue, 0));
       wash.addColorStop(0.85, rgba(C.blue, 0.1 * fade));
-      wash.addColorStop(1, rgba(ARC, 0.22 * fade));
+      wash.addColorStop(1, rgba(this.arcBlue, 0.22 * fade));
       g.globalCompositeOperation = 'lighter';
       g.fillStyle = wash;
       g.beginPath();
@@ -1549,7 +1697,7 @@ export class Renderer {
       // refraction trail: echo arcs lagging behind the front
       g.lineWidth = 2;
       for (let i = 1; i <= 3; i++) {
-        g.strokeStyle = rgba(ARC, (0.5 - i * 0.12) * fade);
+        g.strokeStyle = rgba(this.arcBlue, (0.5 - i * 0.12) * fade);
         g.beginPath();
         g.arc(pu.pos.x, pu.pos.y, Math.max(4, r - i * 14 * (0.6 + p)), pu.angle - h, pu.angle + h);
         g.stroke();
@@ -1566,7 +1714,7 @@ export class Renderer {
       const segs = 22;
       for (let i = 0; i <= segs; i++) {
         const a = pu.angle - h + (2 * h * i) / segs;
-        const jr = r + (i % segs === 0 ? 0 : (Math.random() - 0.5) * 7);
+        const jr = r + (i % segs === 0 || this.a11y ? 0 : (Math.random() - 0.5) * 7);
         const px = pu.pos.x + Math.cos(a) * jr;
         const py = pu.pos.y + Math.sin(a) * jr;
         if (i === 0) g.moveTo(px, py);
@@ -1653,7 +1801,7 @@ export class Renderer {
   }
 
   private drawCallouts(dt: number): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     const alive: Callout[] = [];
     g.font = `700 11px ${MONO}`;
@@ -1682,7 +1830,7 @@ export class Renderer {
   }
 
   private drawMinimap(s: GameState): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     const m = MINIMAP;
     const sc = m.w / WORLD.w;
@@ -1728,19 +1876,19 @@ export class Renderer {
   }
 
   private drawOverlays(s: GameState, view: ViewOptions, dt: number): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     const remaining = s.config.duration - s.t;
     if (!view.attract && s.phase === 'playing') this.drawEdgePulse(s, remaining);
     if (!view.attract && remaining <= 10 && s.phase === 'playing') {
-      const a = 0.1 + this.beatPulse * 0.22;
+      const a = 0.1 + (this.a11y ? 0 : this.beatPulse) * 0.22;
       const grad = g.createRadialGradient(WORLD.w / 2, WORLD.h / 2, WORLD.h * 0.45, WORLD.w / 2, WORLD.h / 2, WORLD.w * 0.7);
       grad.addColorStop(0, rgba(C.crimson, 0));
       grad.addColorStop(1, rgba(C.crimson, a));
       g.fillStyle = grad;
       g.fillRect(0, 0, WORLD.w, WORLD.h);
     }
-    if (this.whiteout > 0) {
+    if (this.whiteout > 0 && !this.a11y) {
       g.fillStyle = rgba(C.chalk, this.whiteout * 0.5);
       g.fillRect(0, 0, WORLD.w, WORLD.h);
     }
@@ -1760,19 +1908,19 @@ export class Renderer {
    * pulse whenever a live relay is critical. Tempo rises as the clock drains.
    */
   private drawEdgePulse(s: GameState, remaining: number): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     let amp = 0;
     let inner: string = C.amber;
     if (remaining <= 15 && remaining > 0) {
       const urgency = 1 - remaining / 15;
       const hz = 1 + urgency * 1.4;
-      const beat = Math.pow(Math.max(0, Math.sin(this.clock * Math.PI * 2 * hz)), 8);
-      amp = 0.22 + urgency * 0.2 + beat * 0.38 + this.beatPulse * 0.25;
+      const beat = Math.pow(Math.max(0, this.wave(this.clock * Math.PI * 2 * hz)), 8);
+      amp = 0.22 + urgency * 0.2 + beat * 0.38 + (this.a11y ? 0 : this.beatPulse) * 0.25;
       if (remaining <= 7.5) inner = C.crimson;
     }
     const critical = s.relays.some((r) => !r.breached && r.integrity <= 30);
-    if (critical) amp = Math.max(amp, 0.06 + Math.pow(Math.max(0, Math.sin(this.clock * 2.2)), 4) * 0.14);
+    if (critical) amp = Math.max(amp, 0.06 + Math.pow(Math.max(0, this.wave(this.clock * 2.2)), 4) * 0.14);
     if (amp <= 0) return;
     const D = 34;
     const W = WORLD.w;
@@ -1797,7 +1945,7 @@ export class Renderer {
   }
 
   private drawBannerText(title: string, sub: string, color: string, a: number): void {
-    const C = PALETTE;
+    const C = this.palette;
     const g = this.ctx;
     const y = 168;
     g.textAlign = 'center';

@@ -18,7 +18,7 @@ export interface KeyPress {
 const lower = (key: string): string => (key.length === 1 ? key.toLowerCase() : key);
 
 /** Staff hotkeys that keep their job on the attract screen. */
-const UTILITY_KEYS = new Set(['n', 'k', 'f', 'm', 'g']);
+const UTILITY_KEYS = new Set(['n', 'k', 'f', 'm', 'g', 'c']);
 
 /**
  * "Press any key": every printable key, Enter, Backspace and the arrows drop in.

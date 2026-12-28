@@ -8,20 +8,18 @@ You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
 
-## New in v2.4
+## New in v2.5
 
-- **Match result card.** **DOWNLOAD CARD (.PNG)** on the Match Report renders a 1200×675 tournament card; **COPY RESULT** copies a text summary with the challenge link.
-- **Booth mode (`?booth=1`).** A broadcast attract layout over a live autopilot match, with **PRESS ANY KEY OR GAMEPAD START** and Kiosk Mode already on.
-- **Local event ladder.** The Top 5 runs for this event and seed, with 3-character arcade initials typed on the keyboard or dialled on a D-pad.
-- **Instant rematch.** `R` on the Match Report, or `Start` on a pad.
+- **Live ghost split (`vs #1`).** Every Booth Top 5 run now keeps a 1 Hz score trace. Race the same event and seed and the top bar shows your split against the #1 run at the same second: `+1,420 vs #1` in emerald when you're ahead, `−680 vs #1` in amber when you're behind. With no trace to race it shows `RANK PACE`. See [Ghost split](#ghost-split-vs-1).
+- **Accessibility mode (`A11Y`, `C` or `?cb=1`).** An Okabe-Ito colorblind-safe palette, hostile silhouettes told apart by shape alone, a high-contrast reticle, damped screen shake and no flashing. See [Accessibility mode](#accessibility-mode).
 
 ![A 1200×675 match result card downloaded from the game: GDC 2027 event badge, challenge seed C9-GDC27, S+ rank crest, pilot C9X, final score 035611, peak act III, Precision 78%, Parry 3, Chain ×67 and the 60-second score / threat sparkline](docs_dev/screenshot-matchcard.png)
 
-![Booth mode attract screen at 1280×800: the autopilot firing a piercing railshot from a Smoke Veil over relay ALPHA, behind the SKYLINE 9 title, the PRESS ANY KEY OR GAMEPAD START prompt and the Booth Top 5 for GDC 2027 on seed C9-GDC27](docs_dev/screenshot-attract.png)
+![Booth mode attract screen at 1280×800: the autopilot firing a piercing railshot from a Smoke Veil over relay ALPHA, behind the SKYLINE 9 title, the PRESS ANY KEY OR GAMEPAD START prompt and the Booth Top 5 for GDC 2027 on seed C9-GDC27, with RANK PACE in the top bar](docs_dev/screenshot-attract.png)
 
-![Live gameplay at 1280×800 on the C9-GDC27 challenge seed: the Act II broadcast banner, the Smoke Veil and Arc Flash cooldown arcs and amber pierce pip around the reticle, a Smoke Veil cloud and an Overclock Core](docs_dev/screenshot-gameplay.png)
+![Live gameplay at 1280×800 on the C9-GDC27 challenge seed, mid-match: the top bar reads GHOST SPLIT · NOV, +2,100 vs #1 in emerald; a piercing railshot crosses a Smoke Veil cloud; the Smoke Veil and Arc Flash cooldown arcs and the amber pierce pip ring the reticle; the dock shows the A11Y toggle and v2.5](docs_dev/screenshot-gameplay.png)
 
-![Match Report on seed C9-GDC27: S+ rank, C9X locked at #1 on the Booth Top 5, the telemetry inspector reading T+23s, RELAYS 95%, COMBO ×22, FLASH CRACK, and the Download Card, Copy Result, Copy Challenge Link and Rematch buttons](docs_dev/screenshot-results.png)
+![Match Report on seed C9-GDC27: S rank, C9X locked at #2 behind NOV on the Booth Top 5, FINAL SPLIT −150 vs #1 in amber in the top bar, the telemetry inspector reading T+45s, RELAYS 25%, COMBO ×8, FLASH CRACK, and the Download Card, Copy Result, Copy Challenge Link and Rematch buttons](docs_dev/screenshot-results.png)
 
 ## Run it
 
@@ -29,7 +27,7 @@ All names, units, shapes and sounds are original. The project uses no third-part
 npm install
 npm run dev          # http://localhost:5173
 npm run typecheck    # tsc --strict, no emit
-npm test             # Vitest: 108 headless engine / seed / audio / gamepad / telemetry / reticle HUD / ladder / match card / booth / autopilot / CSS tests
+npm test             # Vitest: 123 headless engine / seed / audio / gamepad / telemetry / reticle HUD / ladder / ghost split / accessibility / match card / booth / autopilot / CSS tests
 npm run build        # typecheck + production bundle in dist/
 npm run build:pages  # static GitHub Pages bundle in docs/ (+ docs/.nojekyll)
 ```
@@ -42,6 +40,7 @@ URL hooks for booth setup, screenshots, demos and QA:
 | --- | --- |
 | `?seed=C9-GDC27` | [Head-to-head challenge](#head-to-head-challenge-seeds): seeded runs play the waves this code generates. It replaces the Daily Seed on the attract screen. Upper-cased, limited to `A-Z`, `0-9` and `-`, cut to 16 characters; a value with no letter or digit falls back to the Daily Seed. Combines with `?event=`. |
 | `?booth=1` | [Booth mode](#booth-mode-and-kiosk-mode): the broadcast attract layout with Kiosk Mode on. Combines with `?seed=` and `?event=`. |
+| `?cb=1` | [Accessibility mode](#accessibility-mode): colorblind palette, shape-coded hostiles, bold reticle and reduced motion. It is remembered in this browser until the `A11Y` toggle turns it off. |
 | `?event=GDC+2027` | Sets the booth event label shown in the attract subtitle and on the match result card, and keys the local ladder. Upper-cased, limited to letters, digits, space and `' . - # / + & :`, cut to 24 characters. Defaults to `SKY’S THE LIMIT 2026`. |
 | `?warm=30` | Fast-forwards the attract-mode demo bot by 30 simulated seconds before the first frame. |
 | `?preview=results` | Plays a full match on the Daily Seed (or the `?seed=` code) with the bot and opens the Match Report card. |
@@ -63,11 +62,12 @@ The attract screen carries the short version as a keycap strip: `WASD` Move · `
 | Lock your initials | Type 3 characters, then `Enter` | D-pad dials, `X` locks | Tap each slot to step its letter, then **LOCK** |
 | Daily or Challenge Seed / Open Play | `N` or the mode buttons on the attract screen | — | Mode buttons |
 | SFX on/off | `M` | Dock toggle |
+| Accessibility mode | `C` | Dock `A11Y` toggle |
 | Booth Kiosk Mode | `K` | Dock toggle |
 | Fullscreen | `F` | Dock toggle |
 | Quit to attract | `Esc` | — |
 
-Any key drops in from the attract screen except the staff hotkeys (`N`, `K`, `F`, `M`, `G`), `Esc`, `Tab`, function keys and browser shortcuts.
+Any key drops in from the attract screen except the staff hotkeys (`N`, `K`, `F`, `M`, `G`, `C`), `Esc`, `Tab`, function keys and browser shortcuts.
 
 On the Match Report, `R` rematches at once. While initials are part-typed, `R` is a letter; for initials that start with `R`, press `Enter` first. Typing and `Space` wait 0.9 s, so movement, fire or a veil thrown at the buzzer can't type initials or skip the report. On a pad, `Start` rematches at once and `A` waits the same 0.9 s because it is also fire. Initials dialled on a D-pad or tapped into the slots are locked for you if you leave the report.
 
@@ -102,7 +102,19 @@ On the Match Report, `R` rematches at once. While initials are part-typed, `R` i
 
 **Act stingers.** At 20 s and 45 s a 1.6-second broadcast banner opens across the upper-center arena (`ACT II // MID-ROUND SPLIT — SNIPERS & BREACHERS INBOUND`, `ACT III // CLUTCH OVERTIME — ALL RELAYS CONTESTED`) with a low-brass pulse. It never pauses the game, and it is painted under every hostile and sightline, so it cannot hide a threat. The timer lives in engine state, so it freezes with the world during hit-stop.
 
-**Next-Rank Pace.** The telemetry bar shows the next score target and the points still needed: `NEXT: A 15,000`, then `NEXT: S 22,000`, then `NEXT: S+ 30,000`, then the current booth #1 score, and finally `BOOTH #1 PACE`. In the last 15 seconds the cell turns amber, so the queue behind the player can follow the chase.
+**Rank Pace.** When there is no ghost to race, the telemetry bar reads `RANK PACE` with the next score target and the points still needed: `NEXT: A 15,000`, then `NEXT: S 22,000`, then `NEXT: S+ 30,000`, then the current booth #1 score, and finally `BOOTH #1 PACE`. In the last 15 seconds the cell turns amber, so the queue behind the player can follow the chase.
+
+### Ghost split (`vs #1`)
+
+On a Daily or `?seed=` run whose Booth Top 5 leader has a score trace, the same cell shows `GHOST SPLIT · C9X` (the leader's initials) and your lead or deficit:
+
+| Cell | Meaning |
+| --- | --- |
+| `+1,420 vs #1` (emerald) | ahead of the #1 run at this second |
+| `−680 vs #1` (amber) | behind it |
+| `±0 vs #1` (white) | level |
+
+Both scores are read at the same whole second, so replaying the #1 run input for input shows `±0` all the way. A run that was overrun early holds its final score. Once your match ends the cell reads `FINAL SPLIT`, comparing final scores. The ghost is fixed at drop-in, so locking your initials doesn't swap it under you. Open Play rolls new waves every run and never shows a split. Ladder entries saved before v2.5 keep working; they just have no trace to race.
 
 **Tempo.** The match runs in three acts: Opening Contact (0–20 s), Mid-Round Split (20–45 s) and Clutch Overtime (45–60 s). Spawn gaps tighten in each act. In the last 10 seconds a heartbeat pulse plays and the arena edges pulse crimson.
 
@@ -126,11 +138,20 @@ Open the cabinet with `?booth=1` for an unattended booth monitor. The title, the
 
 Booth mode starts with Kiosk Mode on, and `K` toggles it on any cabinet. Kiosk Mode hides the dev footer, and after 20 s without input on the Match Report (or mid-match, if the player walks away) it returns to attract on the cabinet's home seed. Press `F` for fullscreen. Audio only starts after the first click or key press, and the autopilot is always silent. The game can't stop the display from sleeping, so set the booth PC's display sleep to never.
 
+## Accessibility mode
+
+Press `C`, click `A11Y` in the dock, or open the game with `?cb=1`. The choice is saved in `localStorage`.
+
+- **Okabe-Ito palette.** You, your relays and every win are sky blue (`#56B4E9`), hostiles vermillion (`#D55E00`), warnings and bonuses yellow (`#F0E442`). Nothing depends on telling red from green, and the ghost split always carries a `+`, `−` or `±` sign as well. The HUD, arena, legend and downloaded match card all follow.
+- **Shape-coded hostiles.** Rusher: solid triangle. Sniper: long diamond. Breacher: heavy pentagon. Jammer: spoked hexagon. Each has a chalk keyline, and the legend on the attract screen shows the same shapes.
+- **High-contrast reticle.** A thick white cross on a black keyline with a gold centre and heavier ability arcs.
+- **Reduced motion.** Camera shake drops to 20%, the multi-kill flash and heartbeat throbbing are off, and nothing blinks.
+
 ## Match Report
 
 The report shows score, rank, relays held, sniper locks broken with smoke, breachers cracked with flash, jams cut, peak combo, accuracy and time.
 
-**Local event ladder.** The Top 5 runs for this event and seed, saved in this browser's `localStorage`. Your run is previewed in its slot while you type, then **LOCK** saves it. Only real runs appear; unclaimed rows read `OPEN SLOT`.
+**Local event ladder.** The Top 5 runs for this event and seed, saved in this browser's `localStorage`. Your run is previewed in its slot while you type, then **LOCK** saves it, along with its 1 Hz score trace (up to 61 integers) for the ghost split. Only real runs appear; unclaimed rows read `OPEN SLOT`.
 
 Under the stats sits the **60-second Match Telemetry** sparkline. The engine records one sample per second (`t`, weakest and mean relay integrity, combo, peak multiplier that second, and the tactical events that happened that second), from `t = 0` to `t = 60`, or to the exact breach time on an early loss. The sparkline plots mean relay integrity in cyan (weakest relay as a faint cyan line), the stepped combo multiplier in amber, act boundaries at 20 s and 45 s, and small ticks in a reserved top band for Smoke Lock Breaks (mint), Flash Cracks (white), Jam Cuts (blue) and Breaches (full-height crimson). The trace is pure engine data, so the same seed and inputs give the same chart, and a test checks that the tick counts match the match stats exactly.
 
@@ -160,13 +181,15 @@ src/
     arena.ts        Walls, relays, perches; Liang-Barsky ray/rect, ray/circle smoke occlusion, nav
     engine.ts       Headless fixed-timestep (1/60 s) simulation, 1 Hz telemetry trace, attract-mode autopilot
     telemetry.ts    Pure sparkline projection and replay-inspector readout for the Match Report
+    ghost.ts        1 Hz score trace, live split against the booth #1 run
+    a11y.ts         ?cb=1 flag, saved accessibility choice, reduced-motion shake damping
     gamepad.ts      Pure Gamepad API mapping: radial deadzone, buttons, edge detection, aim fallback
     booth.ts        ?booth=1 flag, drop-in keys, Match Report key rules, D-pad initials
     renderer.ts     DPR-scaled Canvas 2D: cached blueprint layer, telegraphs, reticle arcs, act stingers, particles, minimap
     audio.ts        WebAudio synth (gesture-gated, mutable): railshot, smoke hiss, flash sweep, lock hum, combo and lock-break escalation, act brass, heartbeat
     matchCard.ts    Result card: data model → layout → canvas paint, PNG export, Copy Result text
     leaderboard.ts  localStorage Top 5 per event + seed, ?event= sanitizer
-    engine.test.ts  108 Vitest tests
+    engine.test.ts  123 Vitest tests
   App.tsx           44 px telemetry bar, canvas stage, attract overlay, Match Report, 36 px ability dock
   styles.css        Cabinet chrome (palette tokens, hairlines, square corners)
 ```

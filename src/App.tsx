@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as RKeyboardEvent, PointerEvent as RPointerEvent, ReactNode } from 'react';
 import { Check, Gamepad2, Hand, Keyboard, Maximize, Volume2, VolumeX } from 'lucide-react';
+import { loadA11y, saveA11y } from './game/a11y';
 import { wallsClear } from './game/arena';
 import { ArcadeAudio } from './game/audio';
 import { attractKeyStarts, boothFlag, dialInitials, resultsKey, type DialMove } from './game/booth';
@@ -31,6 +32,7 @@ import {
   type BoardEntry,
 } from './game/leaderboard';
 import { padAimPoint, padStep, pickPad, releasedButtons, releasedMenu, type PadFrame } from './game/gamepad';
+import { ghostFor, liveSplit, scoreTrace, type Ghost, type Split } from './game/ghost';
 import {
   EVENT_LABELS,
   TICK_BAND,
@@ -54,7 +56,7 @@ import {
   resultSummary,
   type MatchCardModel,
 } from './game/matchCard';
-import { Renderer } from './game/renderer';
+import { Renderer, paletteFor } from './game/renderer';
 import type { GameEvent, GameState, InputFrame, MatchResult, TelemetryEvent, TelemetrySample, Vec } from './game/types';
 
 type Screen = 'attract' | 'playing' | 'results';
@@ -89,9 +91,14 @@ interface Hud {
   suppressed: boolean;
   pierce: boolean;
   lockOnYou: number;
+  /** Live split against the #1 ghost; `no-trace` when there is none. */
+  split: Split;
+  /** Initials of the ghost being raced. */
+  rival: string | null;
+  over: boolean;
 }
 
-function snapshot(s: GameState): Hud {
+function snapshot(s: GameState, ghost: Ghost | null = null): Hud {
   let lock = 0;
   for (const e of s.enemies) if (e.kind === 'sniper' && e.lockTarget === 'player') lock = Math.max(lock, e.lock);
   return {
@@ -108,6 +115,9 @@ function snapshot(s: GameState): Hud {
     suppressed: s.player.suppressed > 0,
     pierce: isPiercing(s),
     lockOnYou: lock,
+    split: liveSplit(s, ghost?.trace),
+    rival: ghost?.tag ?? null,
+    over: s.phase === 'over',
   };
 }
 
@@ -224,7 +234,38 @@ function Ring({ frac, tone }: { frac: number; tone: 'blue' | 'amber' | 'crimson'
   );
 }
 
-function Glyph({ kind }: { kind: 'rusher' | 'sniper' | 'jammer' | 'breacher' | 'core' }) {
+type GlyphKind = 'rusher' | 'sniper' | 'jammer' | 'breacher' | 'core';
+
+/** Legend version of the accessibility silhouettes the renderer draws: 3 / 4 / 6 / 5 corners. */
+function BoldGlyph({ kind }: { kind: Exclude<GlyphKind, 'core'> }) {
+  return (
+    <svg viewBox="-16 -16 32 32" width="22" height="22" className="glyph" aria-hidden>
+      {kind === 'rusher' && <path d="M14 0 L-10 -12 L-10 12 Z" className="g-fill g-key" />}
+      {kind === 'sniper' && (
+        <>
+          <path d="M14 0 L0 -9 L-14 0 L0 9 Z" className="g-line" />
+          <rect x="-3" y="-3" width="6" height="6" className="g-fill" />
+        </>
+      )}
+      {kind === 'jammer' && (
+        <>
+          <path d="M14 0 L7 12.1 L-7 12.1 L-14 0 L-7 -12.1 L7 -12.1 Z" className="g-line" />
+          <path d="M14 0 L-14 0 M7 12.1 L-7 -12.1 M-7 12.1 L7 -12.1" className="g-line" />
+        </>
+      )}
+      {kind === 'breacher' && (
+        <>
+          <path d="M11 0 L3.4 10.5 L-8.9 6.5 L-8.9 -6.5 L3.4 -10.5 Z" className="g-line" />
+          <rect x="-4" y="-2.5" width="9" height="5" className="g-fill" />
+          <path d="M9 -12.6 A15.5 15.5 0 0 1 9 12.6" className="g-shield" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function Glyph({ kind, bold = false }: { kind: GlyphKind; bold?: boolean }) {
+  if (bold && kind !== 'core') return <BoldGlyph kind={kind} />;
   return (
     <svg viewBox="-16 -16 32 32" width="22" height="22" className="glyph" aria-hidden>
       {kind === 'rusher' && <path d="M13 0 L-9 -10 L-4 0 L-9 10 Z" className="g-fill" />}
@@ -427,6 +468,10 @@ export default function App() {
   const audioRef = useRef<ArcadeAudio>(new ArcadeAudio());
   const daily = useMemo(() => dailySeed(), []);
   const store = useMemo(() => browserStore(), []);
+  const [a11y, setA11yState] = useState(() => loadA11y(window.location.search, store));
+  const a11yRef = useRef(a11y);
+  /** The #1 run being raced, captured at drop-in so saving your own run never swaps it. */
+  const ghostRef = useRef<Ghost | null>(null);
   // lazy: building and warming the demo match on every render would burn a booth PC
   const [firstGame] = useState(() => warm(attractGame(daily.seed), warmSeconds));
   const gameRef = useRef<GameState>(firstGame);
@@ -495,6 +540,13 @@ export default function App() {
     glideRef.current = g;
     setGlideState(g);
   }, []);
+  const toggleA11y = useCallback(() => {
+    const on = !a11yRef.current;
+    a11yRef.current = on;
+    setA11yState(on);
+    saveA11y(store, on);
+    rendererRef.current?.setAccessibility(on);
+  }, [store]);
 
   const saveTag = useCallback(() => {
     const r = gameRef.current.result;
@@ -508,6 +560,7 @@ export default function App() {
       peakCombo: r.stats.peakCombo,
       accuracy: r.accuracy,
       at: Date.now(),
+      trace: scoreTrace(r.timeline),
     });
     savedRef.current = position;
     setSaved(position);
@@ -517,6 +570,8 @@ export default function App() {
   const goAttract = useCallback(() => {
     if (entryRef.current.dialled) saveTag();
     gameRef.current = attractGame(daily.seed);
+    ghostRef.current = null;
+    setHud(snapshot(gameRef.current));
     rendererRef.current?.clearFx();
     audioRef.current.silence();
     input.current.keys.clear();
@@ -532,6 +587,8 @@ export default function App() {
     const m = modeRef.current;
     const { seed, label } = runFor(m, daily);
     gameRef.current = createGame(makeConfig({ seed, seedLabel: label, mode: m }));
+    ghostRef.current = ghostFor(loadBoard(store, partitionFor(m, daily)), m);
+    setHud(snapshot(gameRef.current, ghostRef.current));
     rendererRef.current?.clearFx();
     const inp = input.current;
     inp.keys.clear();
@@ -548,7 +605,7 @@ export default function App() {
     setCopied(null);
     lastActivity.current = performance.now();
     setScreen('playing');
-  }, [daily, setScreen, saveTag, setEntry]);
+  }, [daily, store, setScreen, saveTag, setEntry]);
 
   /** D-pad moves act on the cursor; a tap on a slot passes that slot's index. */
   const dial = useCallback(
@@ -575,7 +632,7 @@ export default function App() {
   const exportCard = useCallback(() => {
     const model = cardModel();
     if (!model) return;
-    downloadMatchCard(model).catch((err: unknown) => {
+    downloadMatchCard(model, paletteFor(a11yRef.current)).catch((err: unknown) => {
       console.warn('[skyline9] match card export failed', err);
     });
   }, [cardModel]);
@@ -649,6 +706,7 @@ export default function App() {
     const s = createGame(makeConfig({ seed, seedLabel: label, mode: HOME_MODE }));
     warm(s, 61);
     gameRef.current = s;
+    ghostRef.current = ghostFor(loadBoard(store, partitionFor(HOME_MODE, daily)), HOME_MODE);
     setResult(s.result);
     setEntry({ tag: 'C9A', cursor: 2 });
     setBoard(loadBoard(store, partitionFor(HOME_MODE, daily)));
@@ -660,6 +718,7 @@ export default function App() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const renderer = new Renderer(canvas);
+    renderer.setAccessibility(a11yRef.current);
     rendererRef.current = renderer;
     const ro = new ResizeObserver(() => renderer.resize());
     ro.observe(canvas);
@@ -790,7 +849,7 @@ export default function App() {
         frameDt,
       });
       frames += 1;
-      if (frames % 3 === 0) setHud(snapshot(gameRef.current));
+      if (frames % 3 === 0) setHud(snapshot(gameRef.current, ghostRef.current));
       if (kioskRef.current && scr !== 'attract') {
         const idle = now - lastActivity.current;
         if (frames % 15 === 0) setIdleLeft(Math.max(0, Math.ceil((IDLE_MS - idle) / 1000)));
@@ -838,6 +897,7 @@ export default function App() {
       if (key === 'f') return toggleFullscreen();
       if (key === 'm') return toggleSfx();
       if (key === 'g') return setGlide(!glideRef.current);
+      if (key === 'c') return toggleA11y();
       if (scr === 'attract') {
         if (key === 'n') setMode(modeRef.current === 'open' ? HOME_MODE : 'open');
         else if (attractKeyStarts(e)) startMatch();
@@ -867,7 +927,7 @@ export default function App() {
       window.removeEventListener('keyup', onUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [goAttract, saveTag, setEntry, setGlide, setKiosk, setMode, startMatch, toggleFullscreen, toggleSfx]);
+  }, [goAttract, saveTag, setEntry, setGlide, setKiosk, setMode, startMatch, toggleA11y, toggleFullscreen, toggleSfx]);
 
   // ----------------------------------------------------------------- pointer
   const onPointerMove = (e: RPointerEvent) => {
@@ -939,9 +999,10 @@ export default function App() {
   const boothBest = board[0]?.score ?? 0;
   const pace = paceTarget(hud.score, boothBest);
   const paceHot = screen === 'playing' && hud.remaining <= 15;
+  const racing = hud.split.status !== 'no-trace';
 
   return (
-    <div className={`cab ${kiosk ? 'is-kiosk' : ''} ${clutch ? 'is-clutch' : ''}`}>
+    <div className={`cab ${kiosk ? 'is-kiosk' : ''} ${clutch ? 'is-clutch' : ''} ${a11y ? 'is-a11y' : ''}`}>
       <header className="bar">
         <div className="cell brand">
           <Mark />
@@ -966,10 +1027,19 @@ export default function App() {
           <span className="k">SCORE</span>
           <span className="v">{formatScore(hud.score)}</span>
         </div>
-        <div className={`cell kv pace ${pace.onTop ? 'top' : ''} ${paceHot ? 'hot' : ''}`} aria-live="off">
-          <span className="k">{pace.onTop ? 'RANK PACE' : `TO GO ${formatPoints(pace.toGo)}`}</span>
-          <span className="v">{pace.label}</span>
-        </div>
+        {racing ? (
+          <div className={`cell kv pace split ${hud.split.status}`} aria-live="off">
+            <span className="k">
+              {hud.over ? 'FINAL' : 'GHOST'} SPLIT · {hud.rival}
+            </span>
+            <span className="v">{hud.split.text}</span>
+          </div>
+        ) : (
+          <div className={`cell kv pace ${pace.onTop ? 'top' : ''} ${paceHot ? 'hot' : ''}`} aria-live="off">
+            <span className="k">{pace.onTop ? 'RANK PACE' : `RANK PACE · TO GO ${formatPoints(pace.toGo)}`}</span>
+            <span className="v">{pace.label}</span>
+          </div>
+        )}
         <div className="cell kv combo">
           <span className="k">COMBO</span>
           <span className="v">
@@ -1091,27 +1161,27 @@ export default function App() {
                 <div className="legend-h">HOSTILE SIGNATURES</div>
                 <ul>
                   <li>
-                    <Glyph kind="rusher" />
+                    <Glyph kind="rusher" bold={a11y} />
                     <b>RUSHER</b>
                     <span>flanks the nearest relay</span>
                   </li>
                   <li>
-                    <Glyph kind="sniper" />
+                    <Glyph kind="sniper" bold={a11y} />
                     <b>SIGHTLINE SNIPER</b>
                     <span>1.3s laser lock · smoke it</span>
                   </li>
                   <li>
-                    <Glyph kind="jammer" />
+                    <Glyph kind="jammer" bold={a11y} />
                     <b>EMP JAMMER</b>
                     <span>drains relays · flash cuts it</span>
                   </li>
                   <li>
-                    <Glyph kind="breacher" />
+                    <Glyph kind="breacher" bold={a11y} />
                     <b>SHIELD BREACHER</b>
                     <span>flank it or flash for 2× crit</span>
                   </li>
                   <li>
-                    <Glyph kind="core" />
+                    <Glyph kind="core" bold={a11y} />
                     <b>OVERCLOCK CORE</b>
                     <span>+500 · cooldown reset · overdrive</span>
                   </li>
@@ -1301,6 +1371,10 @@ export default function App() {
           <span>SFX {sfx ? 'ON' : 'OFF'}</span>
           <kbd>M</kbd>
         </button>
+        <button className={`tog ${a11y ? 'on' : ''}`} onClick={toggleA11y} title="Accessibility: colorblind palette + reduced motion (C)" aria-pressed={a11y}>
+          <span>A11Y</span>
+          <kbd>C</kbd>
+        </button>
         <button className={`tog ${kiosk ? 'on' : ''}`} onClick={() => setKiosk(!kiosk)} title="Booth kiosk mode (K)">
           <span className={`led ${kiosk ? 'on' : ''}`} />
           <span>KIOSK</span>
@@ -1310,7 +1384,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v2.4</div>
+        <div className="dev">v2.5</div>
       </footer>
     </div>
   );

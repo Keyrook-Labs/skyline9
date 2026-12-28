@@ -4,6 +4,7 @@
  * schedule at the same event. Only real runs from this cabinet appear on it.
  */
 import { rankFor } from './engine';
+import { sanitizeTrace } from './ghost';
 import type { Rank } from './types';
 
 export interface BoardEntry {
@@ -15,6 +16,8 @@ export interface BoardEntry {
   accuracy: number;
   /** epoch ms */
   at: number;
+  /** Score at each whole second (index = t), for the live split. Absent on runs saved before v2.5. */
+  trace?: number[];
 }
 
 export interface KeyValueStore {
@@ -75,8 +78,9 @@ function readAll(store: KeyValueStore): BoardEntry[] {
       const tag = typeof e.tag === 'string' ? sanitizeTag(e.tag) : null;
       if (!tag || typeof e.partition !== 'string' || typeof e.score !== 'number' || !Number.isFinite(e.score) || e.score < 0) return [];
       const score = Math.round(e.score);
+      const trace = sanitizeTrace(e.trace);
       return [
-        { tag, score, rank: rankFor(score), partition: e.partition, peakCombo: Number(e.peakCombo) || 0, accuracy: Number(e.accuracy) || 0, at: Number(e.at) || 0 },
+        { tag, score, rank: rankFor(score), partition: e.partition, peakCombo: Number(e.peakCombo) || 0, accuracy: Number(e.accuracy) || 0, at: Number(e.at) || 0, ...(trace && { trace }) },
       ];
     });
   } catch {
@@ -99,10 +103,14 @@ export function saveEntry(
   if (!tag) return { board: loadBoard(store, entry.partition, size), position: 0 };
   const all = readAll(store);
   all.push({ ...entry, tag });
-  // keep storage bounded: best 50 per partition
+  // keep storage bounded: best 50 per partition, traces only for the Top 5
   const byPart = new Map<string, BoardEntry[]>();
   for (const e of all) byPart.set(e.partition, [...(byPart.get(e.partition) ?? []), e]);
-  const trimmed = [...byPart.values()].flatMap((list) => sortEntries(list).slice(0, 50));
+  const trimmed = [...byPart.values()].flatMap((list) =>
+    sortEntries(list)
+      .slice(0, 50)
+      .map((e, i) => (i < size ? e : { ...e, trace: undefined })),
+  );
   try {
     store.setItem(STORAGE_KEY, JSON.stringify(trimmed));
   } catch {

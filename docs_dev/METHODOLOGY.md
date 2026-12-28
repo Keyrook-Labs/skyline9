@@ -16,7 +16,8 @@ The design choices follow from these constraints:
 | Readable from two metres | 7-colour palette with fixed meanings: blue = you and your relays, crimson = hostile, amber = bonus or warning, mint = a counter landed, chalk = neutral. No hue is used decoratively. |
 | No reading required | Shape-first enemies (chevron, diamond, hex ring, kite + shield arc). Telegraphs are geometric: the sniper's laser band narrows from 18 px to 2 px over 1.3 s, so the watching crowd can feel the timing. |
 | Short sessions with a skill ceiling | Combo tiers (×2 / ×3 / ×4) unlock a piercing railshot at ×3, so a good player's last 15 seconds look visibly different from a beginner's. |
-| A public, comparable result | A Daily Seed shared by every cabinet, `?seed=` challenge links for head-to-head play, a local Top 5 ladder per event and seed, and a downloadable 1200×675 result card. |
+| A public, comparable result | A Daily Seed shared by every cabinet, `?seed=` challenge links for head-to-head play, a local Top 5 ladder per event and seed, a live split against the #1 run (§6), and a downloadable 1200×675 result card. |
+| Not every player sees red against green | Accessibility mode (§7): Okabe-Ito hues, hostile shapes told apart by corner count, a bold reticle and reduced motion, one key or `?cb=1` away. |
 | Booth staff aren't developers | `?booth=1` opens the broadcast attract layout with Kiosk Mode on: dev chrome is hidden and the cabinet returns to attract after 20 s idle. `K` toggles Kiosk Mode, `F` goes fullscreen. Audio starts only after a user gesture, and the demo bot never makes sound. |
 
 ### Counter-play matrix
@@ -110,3 +111,34 @@ The look is meant to resemble a piece of tournament hardware rather than a web d
 - tabular JetBrains Mono for every number, so digits don't jitter as they change;
 - a blueprint grid with coordinate ticks, corner brackets and hatched cover walls on the arena;
 - one accent per meaning, never decorative gradients. The only gradients are the attract-screen legibility scrim and the clutch vignette.
+
+## 6. Ghost split pacing
+
+A rank target tells a player how far they have to go. A split against the current #1 tells them, and the queue behind them, whether they are winning right now.
+
+- **Trace.** Each ladder entry stores the score at every whole second, `trace[t]` for `t = 0 … 60`, at most 61 integers. It comes from the same 1 Hz telemetry the Match Report plots. The closing sample of an overrun lands on the next whole second and holds from there. A full run's last value includes the end-of-match bonuses.
+- **Split.** At time `t` the HUD shows `Δ = score(⌊t⌋) − trace[⌊t⌋]`. Both sides are read at the same whole second, so a frame-for-frame replay of the #1 run reads `±0` from start to finish, which a test checks on every tick. Once the match is over, both are read at second 60: final score against final score.
+- **When there is a ghost.** Only on a seeded ladder (Daily or `?seed=` challenge) whose #1 entry has a trace. Open Play shares one ladder across random seeds, so a split there would compare different waves. In both cases, and for entries saved before v2.5, the cell shows the Next-Rank `RANK PACE` ladder.
+- **Fixed at drop-in.** The ghost is read once when the match starts, so locking your own initials never swaps the target under your final split.
+- **Storage.** Traces are kept only for the Top 5 of each ladder; ranks 6–50 keep their score without one. Stored traces are untrusted: anything other than 1–61 finite, non-negative numbers is dropped, and the row stays.
+
+## 7. Accessibility mode
+
+`C`, the dock's `A11Y` toggle, or `?cb=1` turns it on, and `localStorage` remembers it.
+
+| Meaning | Default | Accessibility mode (Okabe-Ito) |
+| --- | --- | --- |
+| You, your relays | `#00AEEF` blue | `#56B4E9` sky blue |
+| A counter landed, ahead of #1 | `#18D49E` mint | `#56B4E9` sky blue |
+| Hostile | `#FF3B4E` crimson | `#D55E00` vermillion |
+| Warning, bonus, behind #1 | `#F5A623` amber | `#F0E442` yellow |
+
+The default palette's weak spot is mint against crimson: under simulated protanopia and deuteranopia (Machado et al. 2009) the two are only 33–35 ΔE apart. Sky blue against vermillion stays at 89 or more. A test holds every friendly / hostile / warning pair above 30 ΔE in normal, protan and deutan vision, and each of those hues at 4.5:1 contrast or better on the arena floor.
+
+Colour is never the only cue:
+
+- hostiles are told apart by outline: rusher a solid triangle, sniper a long diamond, breacher a heavy pentagon, jammer a spoked hexagon, each inside a chalk keyline;
+- the split always carries its sign (`+`, `−`, `±`);
+- the reticle is a thick white cross on a black keyline with heavier ability arcs.
+
+Reduced motion keeps 20% of the camera shake, removes the multi-kill flash, the clutch and critical-relay throbbing, the flash-pulse and thruster flicker and every CSS and canvas blink. Cues that used to blink stay lit.

@@ -16,13 +16,13 @@ A change is done when `npm run typecheck && npm test && npm run build && npm run
 
 ## Hard rules
 
-1. **The engine stays deterministic and headless.** `src/game/engine.ts`, `arena.ts`, `prng.ts`, `challenge.ts`, `telemetry.ts`, `gamepad.ts` and `booth.ts` must not touch the DOM, `Math.random`, `Date` or `performance.now()`. Randomness comes from the Mulberry32 state inside `GameState`. Same seed + same inputs must replay bit-for-bit; a test asserts this.
+1. **The engine stays deterministic and headless.** `src/game/engine.ts`, `arena.ts`, `prng.ts`, `challenge.ts`, `telemetry.ts`, `gamepad.ts`, `booth.ts`, `ghost.ts` and `a11y.ts` must not touch the DOM, `Math.random`, `Date` or `performance.now()`. Randomness comes from the Mulberry32 state inside `GameState`. Same seed + same inputs must replay bit-for-bit; a test asserts this.
 2. **Device input is translated in `App.tsx`, never in the engine.** The engine only sees `InputFrame`. Gamepad mapping logic lives in pure functions in `gamepad.ts` so it can be unit-tested with plain objects.
 3. **The cabinet fits 1280×800 with zero overflow.** The grid is `44px / minmax(0, 1fr) / 36px`. Dock labels that change text sit in fixed-width boxes; indicators that appear and disappear (the `PAD` slot) reserve their space with `visibility`, not `display`. Never add scrollbars or modals.
-4. **Visual language.** Square corners (≤ 2px radius), palette tokens only (`#0A0D12`, `#10151E`, `#F2F4F8`, `#00AEEF`, `#FF3B4E`, `#F5A623`, `#18D49E`), no CSS glow, blur or purple. The CSS hygiene test enforces this. Canvas bloom lives in `renderer.ts` only.
+4. **Visual language.** Square corners (≤ 2px radius), palette tokens only (`#0A0D12`, `#10151E`, `#F2F4F8`, `#00AEEF`, `#FF3B4E`, `#F5A623`, `#18D49E`), no CSS glow, blur or purple. The CSS hygiene test enforces this. Canvas bloom lives in `renderer.ts` only. Accessibility mode swaps in the Okabe-Ito tokens of `CB_PALETTE` (`#56B4E9`, `#D55E00`, `#F0E442`), mirrored in CSS under `.cab.is-a11y`: draw with the active palette rather than hard-coded accents, and hold every new blink or flash steady there.
 5. **Match card.** `layoutMatchCard` must keep every text run inside `CARD_SAFE` with no overlaps, including worst-case data, a 24-character `?event=` label and a 16-character seed code. Keep data (`buildMatchCard`), layout and painting separate, and add a layout test for every new card element.
 6. **Original IP only.** No third-party game names, characters, maps, sounds or assets. Every visual is drawn in code; every sound is synthesized.
-7. **Untrusted input.** URL parameters (`?seed=`, `?event=`, `?warm=`, `?booth=`) are sanitized before use. Pilot tags are `[A-Z0-9]{3}`, and stored ladder rows are re-validated on read.
+7. **Untrusted input.** URL parameters (`?seed=`, `?event=`, `?warm=`, `?booth=`, `?cb=`) are sanitized before use. Pilot tags are `[A-Z0-9]{3}`, and stored ladder rows, score traces included, are re-validated on read. Rows written by older versions must keep loading.
 
 ## Code style
 

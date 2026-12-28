@@ -5,7 +5,7 @@
  * boxes) and `paintMatchCard` (2D context drawing).
  */
 import { ACT_NAMES, MODE_NAMES, actAt, comboMultiplier, formatPoints } from './engine';
-import { DISPLAY, MONO, PALETTE } from './renderer';
+import { DISPLAY, MONO, PALETTE, type Palette } from './renderer';
 import type { Act, MatchResult, Rank, TelemetrySample } from './types';
 
 export const CARD_W = 1200;
@@ -198,8 +198,13 @@ export type Measure = (font: string, text: string) => number;
 const DIM = 'rgba(242,244,248,0.58)';
 const FAINT = 'rgba(242,244,248,0.38)';
 
-export const toneColor = (t: CardTone): string =>
-  ({ chalk: PALETTE.chalk, blue: PALETTE.blue, mint: PALETTE.mint, amber: PALETTE.amber, crimson: PALETTE.crimson })[t];
+export const toneColor = (t: CardTone, palette: Palette = PALETTE): string => palette[t];
+
+/** `#RRGGBB` at opacity `a`. */
+const fade = (hex: string, a: number): string => {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+};
 
 interface RunStyle {
   size: number;
@@ -212,10 +217,10 @@ interface RunStyle {
 }
 
 /** Fix every element's position and fit every text run to its column, 1px at a time. */
-export function layoutMatchCard(m: MatchCardModel, measure: Measure): MatchCardLayout {
+export function layoutMatchCard(m: MatchCardModel, measure: Measure, palette: Palette = PALETTE): MatchCardLayout {
   const texts: CardText[] = [];
   const text = (id: string, str: string, x: number, y: number, s: RunStyle): CardText => {
-    const { weight = 700, family = MONO, color = PALETTE.chalk, align = 'left', maxW = Infinity, tracking = 0 } = s;
+    const { weight = 700, family = MONO, color = palette.chalk, align = 'left', maxW = Infinity, tracking = 0 } = s;
     const chars = [...str].length;
     const widthAt = (px: number) => measure(`${weight} ${px}px ${family}`, str) + tracking * chars;
     let px = s.size;
@@ -229,15 +234,15 @@ export function layoutMatchCard(m: MatchCardModel, measure: Measure): MatchCardL
 
   const L = 72;
   const R = CARD_W - 64;
-  const rank = toneColor(rankTone(m.rank));
+  const rank = toneColor(rankTone(m.rank), palette);
 
   // header: wordmark, event badge, seed line
   const title = text('title', 'SKYLINE 9', L, 86, { size: 44, family: DISPLAY });
-  text('subtitle', '// RELAY OVERRIDE', title.box.x + title.box.w + 18, 84, { size: 17, color: PALETTE.blue, tracking: 2 });
+  text('subtitle', '// RELAY OVERRIDE', title.box.x + title.box.w + 18, 84, { size: 17, color: palette.blue, tracking: 2 });
   text('kicker', 'CLOUD9 BOOTH ARCADE · OFFICIAL MATCH RESULT', L, 114, { size: 12, weight: 600, color: DIM, tracking: 2 });
   const eventW = Math.min(352, Math.max(188, measure(`700 20px ${MONO}`, m.event) + m.event.length + 56));
   const badge: Box = { x: R - eventW, y: 52, w: eventW, h: 44 };
-  text('event', m.event, badge.x + badge.w / 2, 81, { size: 20, color: PALETTE.carbon, align: 'center', maxW: badge.w - 40, tracking: 1 });
+  text('event', m.event, badge.x + badge.w / 2, 81, { size: 20, color: palette.carbon, align: 'center', maxW: badge.w - 40, tracking: 1 });
   text('seed', `${m.mode} ${m.seed}  ·  ${m.date}`, R, 122, { size: 13, weight: 600, color: DIM, align: 'right', maxW: 540, tracking: 1 });
 
   // rank crest and pilot initials
@@ -255,7 +260,7 @@ export function layoutMatchCard(m: MatchCardModel, measure: Measure): MatchCardL
   text('score', m.score, X - 6, 284, { size: 124, maxW: 540 });
   text('headline', m.headline, X, 334, { size: 24, family: DISPLAY, color: rank, maxW: R - X, tracking: 1 });
   text('peakLabel', 'PEAK ACT', R, 174, { size: 13, color: DIM, align: 'right', tracking: 3 });
-  text('peakNum', ROMAN[m.peakAct], R, 268, { size: 96, family: DISPLAY, color: PALETTE.amber, align: 'right' });
+  text('peakNum', ROMAN[m.peakAct], R, 268, { size: 96, family: DISPLAY, color: palette.amber, align: 'right' });
   text('peakName', ACT_NAMES[m.peakAct], R, 302, { size: 13, align: 'right', tracking: 2 });
   const seg = (R - X - 12) / 3;
   const actBar: Box[] = [0, 1, 2].map((i) => ({ x: X + i * (seg + 6), y: 346, w: seg, h: 8 }));
@@ -270,7 +275,7 @@ export function layoutMatchCard(m: MatchCardModel, measure: Measure): MatchCardL
   hero.forEach(([label, stat, tone], i) => {
     const p = plates[i];
     const key = label.toLowerCase();
-    text(`${key}.label`, label, p.x + 18, p.y + 28, { size: 13, color: toneColor(tone), tracking: 3 });
+    text(`${key}.label`, label, p.x + 18, p.y + 28, { size: 13, color: toneColor(tone, palette), tracking: 3 });
     text(`${key}.value`, stat.value, p.x + 18, p.y + 76, { size: 46, maxW: p.w - 32 });
     text(`${key}.detail`, stat.detail, p.x + 18, p.y + 99, { size: 11, weight: 500, color: DIM, maxW: p.w - 30 });
   });
@@ -314,7 +319,7 @@ export function layoutMatchCard(m: MatchCardModel, measure: Measure): MatchCardL
 
   // footer: the rest of the line-up and how to replay it
   text('footline', m.footline, L, 636, { size: 13, weight: 600, color: DIM, maxW: 600 });
-  text('replay', `BEAT THIS RUN  ›  ?seed=${m.replay}`, R, 636, { size: 14, color: PALETTE.amber, align: 'right', maxW: 440 });
+  text('replay', `BEAT THIS RUN  ›  ?seed=${m.replay}`, R, 636, { size: 14, color: palette.amber, align: 'right', maxW: 440 });
 
   return {
     width: CARD_W,
@@ -366,8 +371,7 @@ function plate(g: CanvasRenderingContext2D, b: Box, accent: string): void {
 }
 
 /** Arena floor seen in perspective under an overhead key light. */
-function paintStage(g: CanvasRenderingContext2D): void {
-  const C = PALETTE;
+function paintStage(g: CanvasRenderingContext2D, C: Palette): void {
   g.fillStyle = C.carbon;
   g.fillRect(0, 0, CARD_W, CARD_H);
   g.fillStyle = vertical(g, 24, CARD_H - 24, '#151d2b', '#0d121b');
@@ -389,8 +393,8 @@ function paintStage(g: CanvasRenderingContext2D): void {
   }
   g.stroke();
   const key = g.createRadialGradient(180, -40, 0, 180, -40, 760);
-  key.addColorStop(0, 'rgba(0,174,239,0.2)');
-  key.addColorStop(1, 'rgba(0,174,239,0)');
+  key.addColorStop(0, fade(C.blue, 0.2));
+  key.addColorStop(1, fade(C.blue, 0));
   g.fillStyle = key;
   g.fillRect(24, 24, CARD_W - 48, CARD_H - 48);
   g.restore();
@@ -442,8 +446,7 @@ function paintCrest(g: CanvasRenderingContext2D, b: Box, color: string): void {
   g.fill();
 }
 
-function paintSpark(g: CanvasRenderingContext2D, L: MatchCardLayout): void {
-  const C = PALETTE;
+function paintSpark(g: CanvasRenderingContext2D, L: MatchCardLayout, C: Palette): void {
   const b = L.spark;
   const floor = b.y + b.h - 1;
   g.fillStyle = 'rgba(0,0,0,0.42)';
@@ -454,7 +457,7 @@ function paintSpark(g: CanvasRenderingContext2D, L: MatchCardLayout): void {
   g.fillStyle = 'rgba(242,244,248,0.16)';
   for (const x of L.dividers) g.fillRect(Math.round(x), b.y + 1, 1, b.h - 2);
   for (const bar of L.bars) {
-    g.fillStyle = 'rgba(255,59,78,0.3)';
+    g.fillStyle = fade(C.crimson, 0.3);
     g.fillRect(bar.x, bar.y, bar.w, bar.h);
     if (bar.h > 0) {
       g.fillStyle = C.crimson;
@@ -469,7 +472,7 @@ function paintSpark(g: CanvasRenderingContext2D, L: MatchCardLayout): void {
   const first = L.line[0];
   const last = L.line[L.line.length - 1];
   poly(g, [[first.x, floor], ...L.line.map((p): Pt => [p.x, p.y]), [last.x, floor]]);
-  g.fillStyle = 'rgba(0,174,239,0.14)';
+  g.fillStyle = fade(C.blue, 0.14);
   g.fill();
   g.strokeStyle = C.blue;
   g.lineWidth = 2.5;
@@ -483,21 +486,21 @@ function paintSpark(g: CanvasRenderingContext2D, L: MatchCardLayout): void {
 /** Text runs that get a solid 3D side: id → depth in px. */
 const EXTRUDE: Record<string, number> = { title: 3, rank: 8, score: 6, peakNum: 6 };
 
-export function paintMatchCard(g: CanvasRenderingContext2D, m: MatchCardModel, L: MatchCardLayout): void {
-  const C = PALETTE;
-  paintStage(g);
+export function paintMatchCard(g: CanvasRenderingContext2D, m: MatchCardModel, L: MatchCardLayout, C: Palette = PALETTE): void {
+  paintStage(g, C);
 
   // event badge: a blue slab cut on the slant
   const B = L.badge;
   const slab = (dy: number): Pt[] => [[B.x + 14, B.y + dy], [B.x + B.w, B.y + dy], [B.x + B.w - 14, B.y + B.h + dy], [B.x, B.y + B.h + dy]];
+  const stock = C.blue === PALETTE.blue;
   poly(g, slab(6));
-  g.fillStyle = '#00567a';
+  g.fillStyle = stock ? '#00567a' : fade(C.blue, 0.45);
   g.fill();
   poly(g, slab(0));
-  g.fillStyle = vertical(g, B.y, B.y + B.h, '#6ad5ff', C.blue);
+  g.fillStyle = vertical(g, B.y, B.y + B.h, stock ? '#6ad5ff' : C.blue, C.blue);
   g.fill();
 
-  const rank = toneColor(rankTone(m.rank));
+  const rank = toneColor(rankTone(m.rank), C);
   paintCrest(g, L.crest, rank);
   plate(g, L.pilot, rank);
   L.actBar.forEach((b, i) => {
@@ -506,7 +509,7 @@ export function paintMatchCard(g: CanvasRenderingContext2D, m: MatchCardModel, L
   });
   const tones = [C.blue, C.mint, C.amber];
   L.plates.forEach((p, i) => plate(g, p, tones[i]));
-  paintSpark(g, L);
+  paintSpark(g, L, C);
   for (const s of L.swatches) {
     g.fillStyle = s.kind === 'score' ? C.blue : s.kind === 'parry' ? C.mint : C.crimson;
     if (s.kind === 'score') g.fillRect(s.x, s.y - 1, 11, 2.5);
@@ -533,7 +536,7 @@ export function paintMatchCard(g: CanvasRenderingContext2D, m: MatchCardModel, L
 
 const CARD_FONTS = ['500 16px "JetBrains Mono"', '600 16px "JetBrains Mono"', '700 16px "JetBrains Mono"', '700 16px "Space Grotesk"'];
 
-export function renderMatchCard(m: MatchCardModel): HTMLCanvasElement {
+export function renderMatchCard(m: MatchCardModel, palette: Palette = PALETTE): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = CARD_W;
   c.height = CARD_H;
@@ -543,15 +546,15 @@ export function renderMatchCard(m: MatchCardModel): HTMLCanvasElement {
     g.font = font;
     return g.measureText(str).width;
   };
-  paintMatchCard(g, m, layoutMatchCard(m, measure));
+  paintMatchCard(g, m, layoutMatchCard(m, measure, palette), palette);
   return c;
 }
 
 /** Render the card, encode it as PNG and trigger a `blob:` download. */
-export async function downloadMatchCard(m: MatchCardModel): Promise<void> {
+export async function downloadMatchCard(m: MatchCardModel, palette: Palette = PALETTE): Promise<void> {
   // canvas never waits for web fonts, so load every face the card draws with
   await Promise.all(CARD_FONTS.map((f) => document.fonts?.load(f))).catch(() => undefined);
-  const canvas = renderMatchCard(m);
+  const canvas = renderMatchCard(m, palette);
   const blob: Blob | null = await new Promise((res) => canvas.toBlob(res, 'image/png'));
   const url = blob ? URL.createObjectURL(blob) : canvas.toDataURL('image/png');
   const a = document.createElement('a');

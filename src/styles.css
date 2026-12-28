@@ -10,6 +10,17 @@
   --crimson: #ff3b4e;
   --amber: #f5a623;
   --mint: #18d49e;
+  --blue-rgb: 0, 174, 239;
+  --crimson-rgb: 255, 59, 78;
+  --blue-hi: #8fe3ff;
+  --blue-lo: #0079ad;
+  --cta-hi: #5cd0ff;
+  --cta-lo: #0091c8;
+  --amber-hi: #ffd27a;
+  --amber-lo: #b7780f;
+  --gold: #ffc94a;
+  --crimson-hi: #ff8a96;
+  --crimson-lo: #b81f30;
   --line: rgba(242, 244, 248, 0.12);
   --line-soft: rgba(242, 244, 248, 0.06);
   --dim: rgba(242, 244, 248, 0.55);
@@ -89,7 +100,7 @@ kbd {
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: 168px 150px 174px 112px 108px 150px 92px minmax(0, 1fr);
+  grid-template-columns: 168px 142px 158px 112px 108px 184px 92px minmax(0, 1fr);
   border-bottom: 1px solid rgba(0, 0, 0, 0.6);
   background: linear-gradient(180deg, rgba(24, 32, 47, 0.94) 0%, var(--bezel) 100%), var(--carbon);
   box-shadow: inset 0 1px 0 var(--bezel-hi);
@@ -134,6 +145,11 @@ kbd {
 .pace.hot .v { color: var(--amber); }
 .pace.top .v { color: var(--mint); }
 .pace.hot .k { color: var(--amber); }
+.pace .k { letter-spacing: 0.08em; }
+/* live split against the #1 ghost: the sign carries the meaning, colour backs it up */
+.pace.split .v { font-size: 15px; font-weight: 800; }
+.pace.split.ahead .v { color: var(--mint); }
+.pace.split.behind .v { color: var(--amber); }
 /* combo multiplier badge */
 .mult {
   display: inline-block;
@@ -152,8 +168,8 @@ kbd {
 .mult.m3,
 .mult.m4 {
   color: var(--carbon);
-  background: linear-gradient(180deg, #ffc94a 0%, var(--amber) 100%);
-  border-color: #ffc94a;
+  background: linear-gradient(180deg, var(--gold) 0%, var(--amber) 100%);
+  border-color: var(--gold);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 .mult.m4 { animation: blink 0.6s steps(2, jump-none) 3; }
@@ -164,7 +180,7 @@ kbd {
   content: '';
   position: absolute;
   inset: 0 2px;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, rgba(0, 174, 239, 0.12) 100%);
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, rgba(var(--blue-rgb), 0.12) 100%);
   box-shadow: inset 0 -2px 0 var(--blue);
   clip-path: polygon(0 0, 100% 0, 92% 100%, 8% 100%);
 }
@@ -172,7 +188,7 @@ kbd {
 .clock .v { font-family: var(--mono); font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; line-height: 1; }
 .clock .u { font-family: var(--mono); font-size: 9px; color: var(--dim); letter-spacing: 0.14em; }
 .clock.hot .v { color: var(--crimson); }
-.clock.hot::before { background: linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, rgba(255, 59, 78, 0.2) 100%); box-shadow: inset 0 -2px 0 var(--crimson); }
+.clock.hot::before { background: linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, rgba(var(--crimson-rgb), 0.2) 100%); box-shadow: inset 0 -2px 0 var(--crimson); }
 
 .relays { gap: 14px; justify-content: flex-end; }
 .relay { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 8px; row-gap: 4px; align-items: center; }
@@ -191,14 +207,14 @@ kbd {
 .relay .meter i {
   display: block;
   height: 100%;
-  background: linear-gradient(180deg, #8fe3ff 0%, var(--blue) 45%, #0079ad 100%);
+  background: linear-gradient(180deg, var(--blue-hi) 0%, var(--blue) 45%, var(--blue-lo) 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
   transition: width 0.12s linear;
 }
-.relay.warn .meter i { background: linear-gradient(180deg, #ffd27a 0%, var(--amber) 50%, #b7780f 100%); }
+.relay.warn .meter i { background: linear-gradient(180deg, var(--amber-hi) 0%, var(--amber) 50%, var(--amber-lo) 100%); }
 .relay.warn .rv { color: var(--amber); }
 .relay.crit .meter i,
-.relay.down .meter i { background: linear-gradient(180deg, #ff8a96 0%, var(--crimson) 50%, #b81f30 100%); }
+.relay.down .meter i { background: linear-gradient(180deg, var(--crimson-hi) 0%, var(--crimson) 50%, var(--crimson-lo) 100%); }
 .relay.crit .rv,
 .relay.down .rv,
 .relay.down .rid { color: var(--crimson); }
@@ -217,7 +233,7 @@ kbd {
   cursor: pointer;
   /* studio key light from above-left, falling off so the live demo stays vivid on the right */
   background:
-    radial-gradient(ellipse 640px 420px at 18% -8%, rgba(0, 174, 239, 0.13) 0%, rgba(0, 174, 239, 0) 70%),
+    radial-gradient(ellipse 640px 420px at 18% -8%, rgba(var(--blue-rgb), 0.13) 0%, rgba(var(--blue-rgb), 0) 70%),
     linear-gradient(90deg, rgba(10, 13, 18, 0.93) 0%, rgba(10, 13, 18, 0.8) 34%, rgba(10, 13, 18, 0) 58%),
     linear-gradient(270deg, rgba(10, 13, 18, 0.82) 0%, rgba(10, 13, 18, 0.55) 22%, rgba(10, 13, 18, 0) 32%);
 }
@@ -281,7 +297,7 @@ kbd {
 .modes button + button { border-left: 0; }
 .modes button .k { font-family: var(--mono); font-size: 9px; letter-spacing: 0.16em; color: var(--dim); }
 .modes button .v { font-family: var(--mono); font-size: 12px; font-weight: 600; }
-.modes button.sel { border-color: var(--blue); background: rgba(0, 174, 239, 0.1); }
+.modes button.sel { border-color: var(--blue); background: rgba(var(--blue-rgb), 0.1); }
 .modes button.sel + button { border-left: 0; }
 .modes button.sel .k { color: var(--blue); }
 .modes .hint { display: flex; align-items: center; gap: 6px; margin-left: 12px; font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em; color: var(--faint); }
@@ -390,7 +406,7 @@ kbd {
   overflow: hidden;
   padding: 5px 12px;
   border-bottom: 1px solid var(--line);
-  background: rgba(0, 174, 239, 0.08);
+  background: rgba(var(--blue-rgb), 0.08);
   font-family: var(--mono);
   font-size: 9px;
   font-weight: 600;
@@ -416,7 +432,7 @@ kbd {
 .board li .tag { font-weight: 700; letter-spacing: 0.1em; }
 .board li .sc { text-align: right; }
 .board li .rk { text-align: right; font-weight: 700; font-size: 11px; }
-.board li.me { background: rgba(0, 174, 239, 0.14); box-shadow: inset 2px 0 0 var(--blue); }
+.board li.me { background: rgba(var(--blue-rgb), 0.14); box-shadow: inset 2px 0 0 var(--blue); }
 .board li.me .tag { color: var(--blue); }
 .board li.open .tag,
 .board li.open .sc { color: var(--faint); }
@@ -446,6 +462,7 @@ kbd {
 .glyph .g-shield { fill: none; stroke: var(--chalk); stroke-width: 3.5; }
 .glyph .g-amber { fill: none; stroke: var(--amber); stroke-width: 2; }
 .glyph .g-amber-fill { fill: var(--amber); }
+.glyph .g-key { stroke: var(--chalk); stroke-width: 1.5; }
 
 /* ---------------------------------------------------------- results */
 
@@ -530,7 +547,7 @@ kbd {
   justify-content: center;
   gap: 10px;
   border: 1px solid var(--blue);
-  background: rgba(0, 174, 239, 0.1);
+  background: rgba(var(--blue-rgb), 0.1);
   font-family: var(--mono);
   font-size: 11px;
   font-weight: 700;
@@ -568,7 +585,7 @@ kbd {
 .actions button:hover { border-color: var(--chalk); }
 .actions button:disabled { opacity: 0.35; cursor: default; }
 .actions button.primary {
-  background: linear-gradient(180deg, #5cd0ff 0%, var(--blue) 55%, #0091c8 100%);
+  background: linear-gradient(180deg, var(--cta-hi) 0%, var(--blue) 55%, var(--cta-lo) 100%);
   border-color: var(--blue);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
   color: var(--carbon);
@@ -622,7 +639,7 @@ kbd {
 .tl-cursor { fill: var(--chalk); opacity: 0.8; shape-rendering: crispEdges; }
 .tl-frame { fill: rgba(0, 0, 0, 0.35); stroke: var(--line); stroke-width: 1; }
 .tl-act { stroke: rgba(242, 244, 248, 0.08); stroke-width: 1; }
-.tl-min { fill: none; stroke: rgba(0, 174, 239, 0.35); stroke-width: 1; }
+.tl-min { fill: none; stroke: rgba(var(--blue-rgb), 0.35); stroke-width: 1; }
 .tl-relay { fill: none; stroke: var(--blue); stroke-width: 2; stroke-linejoin: round; }
 .tl-mult { fill: none; stroke: var(--amber); stroke-width: 2; stroke-linejoin: miter; }
 .tl-tick { shape-rendering: crispEdges; }
@@ -654,8 +671,8 @@ kbd {
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 7px;
-  padding: 0 11px;
+  gap: 6px;
+  padding: 0 9px;
   border-right: 1px solid rgba(0, 0, 0, 0.45);
   box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.04);
   font-size: 11px;
@@ -670,7 +687,7 @@ kbd {
 .slot-a.pierce .an { color: var(--amber); }
 .slot-a .cd { width: 28px; font-size: 10px; font-variant-numeric: tabular-nums; color: var(--dim); }
 .slot-a.ready .cd { color: var(--mint); }
-.slot-a.alert { background: rgba(255, 59, 78, 0.14); }
+.slot-a.alert { background: rgba(var(--crimson-rgb), 0.14); }
 .slot-a.alert .an { color: var(--crimson); animation: blink 0.5s steps(2, jump-none) infinite; }
 .ring .well { fill: rgba(0, 0, 0, 0.5); }
 .ring .track { fill: none; stroke: var(--line); stroke-width: 2.5; }
@@ -686,14 +703,14 @@ kbd {
 .ring.tone-mint .fill,
 .ring.tone-mint .pie { stroke: var(--mint); }
 
-.od { display: flex; align-items: center; gap: 8px; padding: 0 10px; border-right: 1px solid var(--line); }
-.od .k { font-size: 9px; letter-spacing: 0.16em; color: var(--faint); }
-.od .meter { display: block; width: 48px; height: 6px; padding: 1px; background: rgba(0, 0, 0, 0.55); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
-.od .meter i { display: block; height: 100%; background: linear-gradient(180deg, #ffd27a 0%, var(--amber) 50%, #b7780f 100%); }
+.od { display: flex; align-items: center; gap: 6px; padding: 0 8px; border-right: 1px solid var(--line); }
+.od .k { font-size: 9px; letter-spacing: 0.1em; color: var(--faint); }
+.od .meter { display: block; width: 36px; height: 6px; padding: 1px; background: rgba(0, 0, 0, 0.55); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
+.od .meter i { display: block; height: 100%; background: linear-gradient(180deg, var(--amber-hi) 0%, var(--amber) 50%, var(--amber-lo) 100%); }
 .od.on .k { color: var(--amber); }
 
 .spacer { flex: 1; }
-.tog { display: flex; white-space: nowrap; align-items: center; gap: 6px; padding: 0 8px; border-left: 1px solid var(--line); font-size: 10px; font-weight: 600; letter-spacing: 0.1em; color: var(--dim); }
+.tog { display: flex; white-space: nowrap; align-items: center; gap: 5px; padding: 0 6px; border-left: 1px solid var(--line); font-size: 10px; font-weight: 600; letter-spacing: 0.1em; color: var(--dim); }
 .tog:hover { color: var(--chalk); }
 .tog.on { color: var(--mint); }
 /* gamepad indicator: the slot is always reserved, so connecting a pad never shifts the dock */
@@ -701,7 +718,7 @@ kbd {
 .padind.on { visibility: visible; }
 .led { width: 6px; height: 6px; background: var(--faint); }
 .led.on { background: var(--mint); }
-.dev { display: flex; align-items: center; min-width: 0; overflow: hidden; flex-shrink: 1; padding: 0 12px; border-left: 1px solid var(--line); font-size: 9px; letter-spacing: 0.1em; color: var(--faint); white-space: nowrap; }
+.dev { display: flex; align-items: center; min-width: 0; overflow: hidden; flex-shrink: 1; padding: 0 8px; border-left: 1px solid var(--line); font-size: 9px; letter-spacing: 0.1em; color: var(--faint); white-space: nowrap; }
 .is-kiosk .dev { display: none; }
 
 @keyframes blink {
@@ -710,3 +727,31 @@ kbd {
 @keyframes caret {
   50% { border-bottom-color: transparent; }
 }
+
+/* -------------------------------------------- accessibility mode */
+
+/* Okabe-Ito colorblind-safe tokens, mirroring CB_PALETTE in renderer.ts.
+   Fills go flat so every state reads as one distinct hue. */
+.cab.is-a11y {
+  --blue: #56b4e9;
+  --mint: #56b4e9;
+  --crimson: #d55e00;
+  --amber: #f0e442;
+  --blue-rgb: 86, 180, 233;
+  --crimson-rgb: 213, 94, 0;
+  --blue-hi: var(--blue);
+  --blue-lo: var(--blue);
+  --cta-hi: var(--blue);
+  --cta-lo: var(--blue);
+  --amber-hi: var(--amber);
+  --amber-lo: var(--amber);
+  --gold: var(--amber);
+  --crimson-hi: var(--crimson);
+  --crimson-lo: var(--crimson);
+}
+/* jam cuts get Okabe-Ito orange, apart from the sky-blue lock-break tick */
+.is-a11y .tl-tick.tick-jamCut { fill: #e69f00; }
+.is-a11y .tl-key.tick-jamCut::before { background: #e69f00; }
+/* reduced motion: every blink holds steady */
+.is-a11y *,
+.is-a11y *::before { animation: none !important; transition: none !important; }

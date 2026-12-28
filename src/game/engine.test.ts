@@ -13,6 +13,7 @@ import {
   steerPoint,
   wallsClear,
 } from './arena';
+import { A11Y_STORAGE_KEY, SHAKE_DAMPING, a11yFlag, loadA11y, saveA11y, shakeAmplitude } from './a11y';
 import { ArcadeAudio, lockBreakFreq, tierRootFreq } from './audio';
 import { attractKeyStarts, boothFlag, dialInitials, resultsKey, type DialMove } from './booth';
 import {
@@ -54,6 +55,7 @@ import {
   releasedButtons,
   type PadLike,
 } from './gamepad';
+import { TRACE_MAX, ghostFor, liveSplit, scoreTrace, splitDelta } from './ghost';
 import {
   BOARD_SIZE,
   DEFAULT_EVENT_LABEL,
@@ -71,7 +73,18 @@ import {
   type BoardEntry,
 } from './leaderboard';
 import { dailySeed, hashString, mulberry32 } from './prng';
-import { CALLOUT_CAP, CALLOUT_LIFE, PALETTE, pushCallout, reticleHud, type Callout } from './renderer';
+import {
+  CALLOUT_CAP,
+  CALLOUT_LIFE,
+  CB_PALETTE,
+  OKABE_ITO,
+  PALETTE,
+  Renderer,
+  paletteFor,
+  pushCallout,
+  reticleHud,
+  type Callout,
+} from './renderer';
 import {
   CARD_H,
   CARD_SAFE,
@@ -1536,7 +1549,7 @@ describe('?booth=1 booth mode', () => {
 describe('press any key, instant rematch and arcade initials', () => {
   it('drops in on any key except staff hotkeys, modifiers, shortcuts and held keys', () => {
     for (const key of ['a', 'w', 'r', 'R', '9', '.', ' ', 'Enter', 'ArrowUp', 'Backspace']) expect(attractKeyStarts({ key }), key).toBe(true);
-    for (const key of ['n', 'N', 'k', 'f', 'm', 'g', 'Escape', 'Tab', 'Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'F5', 'F11'])
+    for (const key of ['n', 'N', 'k', 'f', 'm', 'g', 'c', 'C', 'Escape', 'Tab', 'Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'F5', 'F11'])
       expect(attractKeyStarts({ key }), key).toBe(false);
     for (const held of [{ repeat: true }, { metaKey: true }, { ctrlKey: true }, { altKey: true }])
       expect(attractKeyStarts({ key: 'r', ...held })).toBe(false);
@@ -1639,5 +1652,275 @@ describe('booth autopilot decisions', () => {
       for (const r of s.relays) if (Math.hypot(r.pos.x - s.player.pos.x, r.pos.y - s.player.pos.y) < 130) visited.add(r.id);
     }
     expect([...visited].sort()).toEqual(['ALPHA', 'BRAVO', 'CENTER']);
+  });
+});
+
+// ------------------------------------------------------- ghost split pacing
+
+/** A telemetry sample with only the fields the ghost trace reads. */
+const at = (t: number, score: number): TelemetrySample => ({ t, score, minRelay: 100, avgRelay: 100, combo: 0, mult: 1, threat: 0, events: [] });
+
+const RACE = ladderPartition('GDC 2027', challengePartition('C9-GDC27'));
+const run1 = (tag: string, score: number, when: number, trace?: number[]): BoardEntry => ({
+  tag,
+  score,
+  rank: rankFor(score),
+  partition: RACE,
+  peakCombo: 10,
+  accuracy: 0.5,
+  at: when,
+  ...(trace && { trace }),
+});
+
+describe('ghost trace: 1 Hz score on the booth ladder', () => {
+  it('records one integer per second, t = 0..60, closing on the final score with bonuses', () => {
+    const r = simulate(cfg(9001), botInput).result!;
+    const trace = scoreTrace(r.timeline);
+    expect(TRACE_MAX).toBe(61);
+    expect(trace).toHaveLength(TRACE_MAX);
+    expect(trace.every((v) => Number.isInteger(v))).toBe(true);
+    expect([trace[0], trace[60]]).toEqual([0, r.score]);
+    trace.forEach((v, t) => expect(v).toBe(r.timeline[t].score));
+    for (let t = 1; t < trace.length; t++) expect(trace[t]).toBeGreaterThanOrEqual(trace[t - 1]);
+  });
+
+  it('puts the fractional closing sample of an overrun on the next whole second', () => {
+    expect(scoreTrace([at(0, 0), at(1, 100), at(2, 200), at(3, 300), at(3.47, 900)])).toEqual([0, 100, 200, 300, 900]);
+    const lost = simulate(cfg(5), () => idleInput()).result!;
+    const trace = scoreTrace(lost.timeline);
+    expect(lost.survived).toBe(false);
+    expect(trace).toHaveLength(Math.ceil(lost.timeSurvived) + 1);
+    expect(trace[trace.length - 1]).toBe(lost.score);
+  });
+
+  it('persists with each Top 5 entry through a reload, and only the Top 5', () => {
+    const before = memoryStore();
+    for (let i = 1; i <= 7; i++) saveEntry(before, run1(`P0${i}`, i * 1000, i, [0, i * 1000]));
+    const after = memoryStore();
+    after.setItem(STORAGE_KEY, before.getItem(STORAGE_KEY)!);
+    expect(loadBoard(after, RACE).map((e) => [e.tag, e.trace])).toEqual([7, 6, 5, 4, 3].map((i) => [`P0${i}`, [0, i * 1000]]));
+    const stored = JSON.parse(after.getItem(STORAGE_KEY)!) as BoardEntry[];
+    expect(stored).toHaveLength(7);
+    expect(stored.filter((e) => e.trace).map((e) => e.tag)).toEqual(['P07', 'P06', 'P05', 'P04', 'P03']);
+  });
+
+  it('reads pre-v2.5 entries without a trace unchanged, next to new ones', () => {
+    // the exact row shape v2.4 wrote
+    const legacy = { tag: 'OLD', score: 50000, rank: 'S+', partition: RACE, peakCombo: 61, accuracy: 0.8, at: 1 };
+    const store = memoryStore();
+    store.setItem(STORAGE_KEY, JSON.stringify([legacy]));
+    expect(loadBoard(store, RACE)).toEqual([legacy]);
+    expect('trace' in loadBoard(store, RACE)[0]).toBe(false);
+
+    const { position, board } = saveEntry(store, run1('NEW', 12000, 2, [0, 12000]));
+    expect(position).toBe(2);
+    expect(board[0]).toEqual(legacy);
+    expect(board[1].trace).toEqual([0, 12000]);
+    // the #1 has no trace, so there is no ghost: #2 is never passed off as "vs #1"
+    expect(ghostFor(board, 'challenge')).toBeNull();
+    expect(projectedPosition(store, RACE, 60000)).toBe(1);
+  });
+
+  it('drops a tampered trace but keeps the row', () => {
+    const bad: unknown[] = ['0,1,2', {}, [], [1, -1], [0, '2'], [null], [0, true], new Array(TRACE_MAX + 1).fill(1)];
+    for (const trace of bad) {
+      const store = memoryStore();
+      store.setItem(STORAGE_KEY, JSON.stringify([{ ...run1('BAD', 100, 1), trace }]));
+      expect(loadBoard(store, RACE), JSON.stringify(trace)).toEqual([run1('BAD', 100, 1)]);
+    }
+    const store = memoryStore();
+    saveEntry(store, run1('FLT', 11, 1, [0, 10.6]));
+    expect(loadBoard(store, RACE)[0].trace).toEqual([0, 11]);
+  });
+});
+
+describe('live split delta vs #1', () => {
+  const trace = [0, 500, 1800, 2400];
+
+  it('reads ahead, behind, tied and no-trace exactly', () => {
+    expect(splitDelta(trace, 2, 3220)).toEqual({ status: 'ahead', delta: 1420, text: '+1,420 vs #1' });
+    expect(splitDelta(trace, 2, 1120)).toEqual({ status: 'behind', delta: -680, text: '\u2212680 vs #1' });
+    expect(splitDelta(trace, 3, 2400)).toEqual({ status: 'tied', delta: 0, text: '\u00b10 vs #1' });
+    for (const none of [null, undefined, []])
+      expect(splitDelta(none, 10, 999)).toEqual({ status: 'no-trace', delta: 0, text: 'RANK PACE' });
+    // second 2.9 is still second 2, and a run that ended early holds its final score
+    expect(splitDelta(trace, 2.9, 1800).status).toBe('tied');
+    expect(splitDelta(trace, 45, 2500).delta).toBe(100);
+  });
+
+  it('compares both scores at the last whole second, then final against final', () => {
+    const s = quiet();
+    run(s, 90); // t = 1.5 s
+    s.score = 5000;
+    expect(liveSplit(s, trace).delta).toBe(-500); // still second 1: 0 against 500
+    run(s, 30); // t = 2 s
+    expect(liveSplit(s, trace).delta).toBe(3200); // 5,000 against 1,800
+    const done = quiet();
+    run(done, 60 * 61);
+    expect(done.result!.score).toBe(5500);
+    expect(liveSplit(done, [0, 6000])).toMatchObject({ status: 'behind', delta: -500 });
+  });
+
+  it('stays at ±0 on every tick of an identical replay of the same seed', () => {
+    const ghost = scoreTrace(simulate(cfg(9001), botInput).result!.timeline);
+    const s = createGame(cfg(9001));
+    const seen = new Set<string>();
+    while (s.phase === 'playing') {
+      step(s, botInput(s));
+      seen.add(liveSplit(s, ghost).text);
+    }
+    expect([...seen]).toEqual(['\u00b10 vs #1']);
+  });
+
+  it('races the #1 only on a seeded ladder', () => {
+    const board = [run1('C9X', 900, 1, [0, 900]), run1('NOV', 500, 2, [0, 500])];
+    for (const mode of ['daily', 'challenge'] as const) expect(ghostFor(board, mode)).toEqual({ tag: 'C9X', trace: [0, 900] });
+    // Open Play rolls a new seed every run, so its shared ladder is not "the same waves"
+    expect(ghostFor(board, 'open')).toBeNull();
+    expect(ghostFor(board, 'attract')).toBeNull();
+    expect(ghostFor([], 'daily')).toBeNull();
+  });
+});
+
+// ------------------------------------------------------- accessibility mode
+
+/** A canvas stand-in that records every 2D call with the fill colour in force. */
+function fakeCanvas(calls: Array<{ op: string; args: unknown[]; fill: unknown }> = []) {
+  const ctx = new Proxy({} as Record<string | symbol, unknown>, {
+    get: (t, k) => {
+      if (k in t) return t[k];
+      if (k === 'measureText') return () => ({ width: 10 });
+      if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop: () => undefined });
+      return (...args: unknown[]) => void calls.push({ op: String(k), args, fill: t.fillStyle });
+    },
+  });
+  return { width: 0, height: 0, getContext: () => ctx, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }) };
+}
+
+/** Machado et al. (2009) dichromacy matrices, applied in linear RGB. */
+const CVD = {
+  normal: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+  protan: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+  deutan: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]],
+};
+const linear = (hex: string): number[] =>
+  [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+/** CIELAB of a hex colour as seen through one of the CVD matrices. */
+const lab = (hex: string, m: number[][]) => {
+  const rgb = linear(hex);
+  const [r, g, b] = m.map((row) => Math.max(0, Math.min(1, row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2])));
+  const f = (v: number) => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116);
+  const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047);
+  const y = f(0.2126 * r + 0.7152 * g + 0.0722 * b);
+  const z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+};
+const deltaE = (a: string, b: string, m: number[][]) => Math.hypot(...lab(a, m).map((v, i) => v - lab(b, m)[i]));
+const contrast = (a: string, b: string) => {
+  const lum = (hex: string) => linear(hex).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+describe('accessibility mode (?cb=1 / A11Y toggle)', () => {
+  const css = readFileSync(fileURLToPath(new URL('../styles.css', import.meta.url)), 'utf8');
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('is requested by cb=1 and nothing else', () => {
+    expect(a11yFlag('?cb=1')).toBe(true);
+    expect(a11yFlag('?seed=C9-GDC27&event=GDC+2027&booth=1&cb=1')).toBe(true);
+    for (const query of ['', '?cb', '?cb=', '?cb=0', '?cb=yes', '?CB=1', '?booth=1']) expect(a11yFlag(query), query).toBe(false);
+  });
+
+  it('persists: ?cb=1 sticks, the toggle overrides it, and blocked storage never throws', () => {
+    const store = memoryStore();
+    expect(loadA11y('', store)).toBe(false);
+    expect(loadA11y('?seed=C9&cb=1', store)).toBe(true);
+    expect(store.getItem(A11Y_STORAGE_KEY)).toBe('1');
+    expect(loadA11y('', store)).toBe(true);
+    saveA11y(store, false);
+    expect(loadA11y('', store)).toBe(false);
+    const denied = () => {
+      throw new Error('denied');
+    };
+    const blocked = { getItem: denied, setItem: denied };
+    expect([loadA11y('', blocked), loadA11y('?cb=1', blocked)]).toEqual([false, true]);
+    expect(() => saveA11y(blocked, true)).not.toThrow();
+  });
+
+  it('damps camera shake to 20% and drops the full-screen flash in the renderer', () => {
+    expect(SHAKE_DAMPING).toBe(0.2);
+    expect([shakeAmplitude(9, false), shakeAmplitude(9, true), shakeAmplitude(0, true)]).toEqual([9, 9 * 0.2, 0]);
+
+    vi.stubGlobal('window', { devicePixelRatio: 1 });
+    vi.stubGlobal('document', { createElement: () => fakeCanvas() });
+    vi.spyOn(Math, 'random').mockReturnValue(1); // the largest shake offset
+    const breachFrame = (accessible: boolean) => {
+      const calls: Array<{ op: string; args: unknown[]; fill: unknown }> = [];
+      const renderer = new Renderer(fakeCanvas(calls) as unknown as HTMLCanvasElement);
+      renderer.setAccessibility(accessible);
+      renderer.consume([
+        { type: 'breach', relay: 0 },
+        { type: 'multikill', pos: { x: 0, y: 0 }, count: 2 },
+      ]);
+      calls.length = 0;
+      renderer.draw(quiet(), { attract: false, cursor: null, frameDt: 0 });
+      const camera = calls.filter((c) => c.op === 'setTransform')[1].args; // after the identity reset
+      const flashes = calls.filter((c) => c.op === 'fillRect' && String(c.fill).startsWith('rgba(242,244,248') && c.args[2] === 1280 && c.args[3] === 720);
+      return { dx: camera[4] as number, dy: camera[5] as number, flashes: flashes.length };
+    };
+    expect(breachFrame(false)).toEqual({ dx: 9, dy: 9, flashes: 1 });
+    const calm = breachFrame(true);
+    expect([calm.dx, calm.dy]).toEqual([9 * 0.2, 9 * 0.2]);
+    expect(calm.flashes).toBe(0);
+  });
+
+  it('uses Okabe-Ito tokens that keep apart under protanopia and deuteranopia', () => {
+    expect([paletteFor(false), paletteFor(true)]).toEqual([PALETTE, CB_PALETTE]);
+    const hues = Object.values(OKABE_ITO) as string[];
+    for (const key of Object.keys(CB_PALETTE) as Array<keyof typeof CB_PALETTE>) expect(CB_PALETTE[key], key).toMatch(/^#[0-9A-F]{6}$/);
+    for (const key of ['blue', 'mint', 'crimson', 'amber'] as const) expect(hues, key).toContain(CB_PALETTE[key]);
+    // no red-against-green: wins are sky blue, hostiles vermillion, warnings yellow
+    expect([CB_PALETTE.blue, CB_PALETTE.mint, CB_PALETTE.crimson, CB_PALETTE.amber]).toEqual(['#56B4E9', '#56B4E9', '#D55E00', '#F0E442']);
+    const { blue: you, crimson: hostile, amber: warn, mint: win, carbon, floor } = CB_PALETTE;
+    for (const colour of [you, hostile, warn]) for (const bg of [carbon, floor]) expect(contrast(colour, bg), `${colour} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    for (const [name, m] of Object.entries(CVD))
+      for (const [a, b] of [[you, hostile], [you, warn], [hostile, warn]]) expect(deltaE(a, b, m), `${name} ${a}/${b}`).toBeGreaterThan(30);
+    // the good-vs-bad pair is more than twice as far apart as mint vs crimson was
+    for (const m of [CVD.protan, CVD.deutan]) expect(deltaE(win, hostile, m)).toBeGreaterThan(2 * deltaE(PALETTE.mint, PALETTE.crimson, m));
+  });
+
+  it('mirrors the tokens in CSS and holds every blink still', () => {
+    const block = /\.cab\.is-a11y\s*{([^}]*)}/.exec(css)![1];
+    for (const key of ['blue', 'mint', 'crimson', 'amber'] as const)
+      expect(new RegExp(`--${key}:\\s*(#[0-9a-f]{6})`, 'i').exec(block)![1].toUpperCase(), key).toBe(CB_PALETTE[key]);
+    expect(css).toMatch(/\.is-a11y \*,\s*\.is-a11y \*::before\s*{[^}]*animation:\s*none !important/);
+  });
+
+  it('carries the palette into the reticle arcs and the downloaded match card', () => {
+    const s = quiet();
+    expect(reticleHud(s, false, CB_PALETTE)!.smoke.color).toBe(CB_PALETTE.mint);
+    spawnEnemy(s, 'sniper', { x: 640, y: 660 }, { lockTarget: 'player', lock: 0.4 });
+    expect(reticleHud(s, false, CB_PALETTE)!.smoke.color).toBe(CB_PALETTE.crimson);
+
+    const used: string[] = [];
+    const g = new Proxy({} as Record<string | symbol, unknown>, {
+      get: (t, k) => (k in t ? t[k] : () => ({ addColorStop: (_at: number, colour: string) => used.push(colour) })),
+      set: (t, k, v) => {
+        if (typeof v === 'string' && (k === 'fillStyle' || k === 'strokeStyle')) used.push(v);
+        t[k] = v;
+        return true;
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    const m = card(worstCase());
+    paintMatchCard(g, m, layoutMatchCard(m, measure, CB_PALETTE), CB_PALETTE);
+    const painted = used.join(' ').toLowerCase();
+    expect(painted).toContain(CB_PALETTE.crimson.toLowerCase());
+    for (const stock of ['#00aeef', '0,174,239', '#ff3b4e', '255,59,78', '#18d49e', '#f5a623', '#6ad5ff'])
+      expect(painted, stock).not.toContain(stock);
   });
 });
