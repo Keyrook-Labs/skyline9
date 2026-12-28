@@ -14,7 +14,7 @@ Recording setup: 1280×800 browser window or fullscreen (`F`), with SFX on. Capt
 | 1:50–2:10 | Clutch Overtime: red timer, crimson vignette, heartbeat audio. Survive to 00.0. | "The last 15 seconds are Clutch Overtime. The heartbeat starts at ten." |
 | 2:10–2:25 | Match Report: S+/S rank, Zero-Breach Perfect Hold, locks broken and breachers cracked. Pan across the 60s Match Telemetry sparkline: the amber combo steps, the cyan relay line, and the mint/white ticks where smoke broke locks and flash cracked shields. Type `C9A`, press Enter, and the tag is highlighted on the Top 10. Click EXPORT CARD PNG and show the downloaded card with the same sparkline and the booth event label. Click COPY CHALLENGE LINK and open it in a second window: same waves. | "Your whole minute on one line: every combo climb, every relay hit, every smoke and flash play. Tag the board, post the card, and send a rival the exact same sixty seconds." |
 | 2:25–2:35 | Press `K` and walk away. After 20 s the cabinet returns to attract (speed this part up). | "Kiosk Mode returns to the demo on its own, so booth staff never have to touch it." |
-| 2:35–2:40 | WebStorm: click the **Run Tests** run configuration, 80 passed, plus a frame of the architecture diagram. | "The engine is deterministic and headless, with 80 tests. Built for Sky's The Limit." |
+| 2:35–2:40 | WebStorm: click the **Run Tests** run configuration, 93 passed, plus a frame of the architecture diagram. | "The engine is deterministic and headless, with 93 tests. Built for Sky's The Limit." |
 
 ## Shot checklist
 

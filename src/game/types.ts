@@ -145,6 +145,14 @@ export interface Stats {
   multiKills: number;
 }
 
+/** Mid-match broadcast stinger: Act II at 20 s, Act III at 45 s. */
+export interface ActBanner {
+  act: 2 | 3;
+  label: string;
+  /** Seconds left on screen; counts down on live ticks only. */
+  ttl: number;
+}
+
 /** Tactical moments marked on the 60-second Match Telemetry sparkline. */
 export type TelemetryEvent = 'lockBreak' | 'shieldCrack' | 'jamCut' | 'breach';
 
@@ -215,6 +223,8 @@ export interface GameState {
   frame: number;
   phase: Phase;
   act: Act;
+  /** The act-break stinger on screen right now, or null. */
+  actBanner: ActBanner | null;
   player: Player;
   relays: Relay[];
   enemies: Enemy[];

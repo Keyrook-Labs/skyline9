@@ -87,3 +87,60 @@ export function eventTotals(samples: readonly TelemetrySample[]): Record<Telemet
   for (const s of samples) for (const e of s.events) out[e] += 1;
   return out;
 }
+
+/** Callout names for event ticks, shared by the legend and the replay readout. */
+export const EVENT_LABELS: Record<TelemetryEvent, string> = {
+  lockBreak: 'SMOKE LOCK BREAK',
+  shieldCrack: 'FLASH CRACK',
+  jamCut: 'JAM CUT',
+  breach: 'BREACH',
+};
+
+export type ReadoutTone = 'time' | 'relay' | 'mult' | TelemetryEvent;
+
+/** One inspected second of the Match Report replay. */
+export interface Readout {
+  /** Index of the inspected sample. */
+  index: number;
+  /** The sample's timestamp; fractional only for the closing sample of an early overrun. */
+  t: number;
+  /** Middle of the inspected second: the cursor sits there, on top of that second's event ticks. */
+  cursorT: number;
+  parts: Array<{ tone: ReadoutTone; text: string }>;
+  /** e.g. `T+27s · RELAYS 84% · COMBO ×18 · SMOKE LOCK BREAK` */
+  text: string;
+}
+
+/**
+ * Index of the sample that covers `time` seconds. Each sample describes the
+ * second ending at its `t`, so (26, 27] reads sample 27. Clamped to the trace,
+ * which stops early on an overrun.
+ */
+export function sampleAt(samples: readonly TelemetrySample[], time: number): number {
+  if (!(time > 0)) return 0;
+  const i = samples.findIndex((s) => s.t >= time - 1e-9);
+  return i < 0 ? Math.max(0, samples.length - 1) : i;
+}
+
+/** Readout for one sample; the index is clamped to the trace. Null for an empty trace. */
+export function readoutAt(samples: readonly TelemetrySample[], index: number): Readout | null {
+  if (!samples.length) return null;
+  const i = Math.max(0, Math.min(samples.length - 1, Math.round(index) || 0));
+  const s = samples[i];
+  const parts: Readout['parts'] = [
+    { tone: 'time', text: `T+${Number.isInteger(s.t) ? s.t : s.t.toFixed(1)}s` },
+    { tone: 'relay', text: `RELAYS ${Math.round(s.avgRelay)}%` },
+    { tone: 'mult', text: `COMBO ×${s.combo}` },
+  ];
+  for (const kind of TICK_KINDS) {
+    const n = s.events.filter((e) => e === kind).length;
+    if (n) parts.push({ tone: kind, text: n > 1 ? `${EVENT_LABELS[kind]} ×${n}` : EVENT_LABELS[kind] });
+  }
+  return {
+    index: i,
+    t: s.t,
+    cursorT: ((i ? samples[i - 1].t : s.t) + s.t) / 2,
+    parts,
+    text: parts.map((p) => p.text).join(' · '),
+  };
+}

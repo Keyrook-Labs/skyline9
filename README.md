@@ -10,9 +10,9 @@ All names, units, shapes and sounds are original. The project uses no third-part
 
 ![Attract mode at 1280×800](docs_dev/screenshot-attract.png)
 
-![Live gameplay at 1280×800 on the C9-GDC27 challenge seed: piercing railshot, Smoke Veil, a confused sniper's search beam and a LOCK BROKEN +250 callout](docs_dev/screenshot-gameplay.png)
+![Live gameplay at 1280×800 on the C9-GDC27 challenge seed: the Act II broadcast banner, the Smoke Veil and Arc Flash cooldown arcs and amber pierce pip around the reticle, a Smoke Veil cloud and an Overclock Core](docs_dev/screenshot-gameplay.png)
 
-![Match Report with the challenge seed, the 60-second Match Telemetry sparkline and Copy Challenge Link](docs_dev/screenshot-results.png)
+![Match Report with the challenge seed and the Match Telemetry replay inspector reading T+26s, RELAYS 90%, COMBO ×15, SMOKE LOCK BREAK](docs_dev/screenshot-results.png)
 
 ## Run it
 
@@ -20,7 +20,7 @@ All names, units, shapes and sounds are original. The project uses no third-part
 npm install
 npm run dev          # http://localhost:5173
 npm run typecheck    # tsc --strict, no emit
-npm test             # Vitest: 80 headless engine / challenge seed / audio / gamepad / telemetry / leaderboard / score card / CSS tests
+npm test             # Vitest: 93 headless engine / challenge seed / audio / gamepad / telemetry / reticle HUD / leaderboard / score card / CSS tests
 npm run build        # typecheck + production bundle in dist/
 npm run build:pages  # static GitHub Pages bundle in docs/ (+ docs/.nojekyll)
 ```
@@ -71,6 +71,8 @@ The attract screen carries the short version as a keycap strip: `WASD` Move · `
 | Shield Breacher | Armoured kite | A front shield (±65°) deflects railshots; reaching a relay takes 28 integrity | Flank it, or Arc Flash it to crack the shield permanently and expose it for 3.5 s of 2× crit damage |
 | Overclock Core | Rotating amber square | Bonus pickup, one per act, lasts 7 s | Grab it for +500, instant cooldown refresh and 3 s of Overdrive |
 
+**Reticle arcs.** During live play two hairline arcs ride the aiming reticle, so your eyes stay on the fight: Smoke Veil on the left (mint, or crimson while a sniper is locking you) and Arc Flash on the right (blue). Each arc fills upward as the ability recharges, pops when ready, then fades to a faint resting state. A pip underneath shows the railshot: blue when charging or ready, wider and amber when the bolt pierces, crimson while you are suppressed. The arcs never appear in attract mode. They follow the mouse or gamepad reticle, so keyboard-only play (no cursor) uses the dock.
+
 **Combo.** Each kill extends a 2.6 s combo window. The multiplier is ×2 at 5 kills, ×3 at 10 and ×4 at 20. From ×3 up, and during Overdrive, the railshot pierces every hostile on its line. A railshot that kills two or more hostiles freezes the simulation for a 35 ms hit-stop (two 60 Hz ticks). A Smoke or Flash press made during the freeze goes off on the next tick.
 
 **Tactical callouts.** Counter-plays pop a short monospace callout at the point of action. It rises and fades over 0.7 s, and at most four are on screen at once:
@@ -84,7 +86,7 @@ The attract screen carries the short version as a keycap strip: `WASD` Move · `
 
 **Pitch escalation.** Each consecutive lock break starts higher, climbing a major chord from 880 Hz to the octave and beyond, until a sniper hits you. Each combo tier-up also starts higher (×2, ×3 and ×4 step up a G major triad). `M` mutes everything.
 
-Act changes show as a thin tick strip along the top edge of the arena (`ACT II · MID-ROUND SPLIT`, `ACT III · CLUTCH OVERTIME`), so they never cover the play space.
+**Act stingers.** At 20 s and 45 s a 1.6-second broadcast banner opens across the upper-center arena (`ACT II // MID-ROUND SPLIT — SNIPERS & BREACHERS INBOUND`, `ACT III // CLUTCH OVERTIME — ALL RELAYS CONTESTED`) with a low-brass pulse. It never pauses the game, and it is painted under every hostile and sightline, so it cannot hide a threat. The timer lives in engine state, so it freezes with the world during hit-stop.
 
 **Next-Rank Pace.** The telemetry bar shows the next score target and the points still needed: `NEXT: A 15,000`, then `NEXT: S 22,000`, then `NEXT: S+ 30,000`, then the current booth #1 score, and finally `BOOTH #1 PACE`. In the last 15 seconds the cell turns amber, so the queue behind the player can follow the chase.
 
@@ -112,6 +114,8 @@ The Match Report shows score, rank, relays held, sniper locks broken with smoke,
 
 Under the stats sits the **60-second Match Telemetry** sparkline. The engine records one sample per second (`t`, weakest and mean relay integrity, combo, peak multiplier that second, and the tactical events that happened that second), from `t = 0` to `t = 60`, or to the exact breach time on an early loss. The sparkline plots mean relay integrity in cyan (weakest relay as a faint cyan line), the stepped combo multiplier in amber, act boundaries at 20 s and 45 s, and small ticks in a reserved top band for Smoke Lock Breaks (mint), Flash Cracks (white), Jam Cuts (blue) and Breaches (full-height crimson). The trace is pure engine data, so the same seed and inputs give the same chart, and a test checks that the tick counts match the match stats exactly.
 
+**Replay inspector.** Hover or drag across the sparkline and a hairline cursor reads out that second in the telemetry header, for example `T+27s · RELAYS 84% · COMBO ×18 · SMOKE LOCK BREAK` (relay integrity is the mean of the three relays). With the timeline focused, `←` / `→` step one second (`Shift` for five) and `Home` / `End` jump to the ends. After an early overrun, everything past the breach reads the closing sample.
+
 The report also offers **EXPORT CARD PNG**, which renders a 1200×630 broadcast stat card on an offscreen canvas (booth event label, seed mode and code, date, rank badge, pilot tag, final score, eight tactical stats and the same telemetry strip) and downloads `skyline9-scorecard.png` through a `blob:` URL. Text that would overflow its column steps down in size, and a unit test checks that every text run stays inside the card frame without overlaps, even with worst-case values. Players can post it, and the booth can print it or put it behind a QR code.
 
 ## Architecture
@@ -124,13 +128,13 @@ src/
     types.ts        Readonly config + plain-data state + GameEvent union
     arena.ts        Walls, relays, perches; Liang-Barsky ray/rect, ray/circle smoke occlusion, nav
     engine.ts       Headless fixed-timestep (1/60 s) simulation, 1 Hz telemetry trace, attract-mode autopilot
-    telemetry.ts    Pure sparkline projection shared by the Match Report SVG and the PNG card
+    telemetry.ts    Pure sparkline projection (Match Report SVG and PNG card) and replay-inspector readout
     gamepad.ts      Pure Gamepad API mapping: radial deadzone, buttons, edge detection, aim fallback
-    renderer.ts     DPR-scaled Canvas 2D: cached blueprint layer, telegraphs, particles, shake, minimap
-    audio.ts        WebAudio synth (gesture-gated, mutable): railshot, smoke hiss, flash sweep, lock hum, combo and lock-break escalation, heartbeat
+    renderer.ts     DPR-scaled Canvas 2D: cached blueprint layer, telegraphs, reticle arcs, act stingers, particles, minimap
+    audio.ts        WebAudio synth (gesture-gated, mutable): railshot, smoke hiss, flash sweep, lock hum, combo and lock-break escalation, act brass, heartbeat
     scorecard.ts    Pure card model + offscreen-canvas PNG exporter
     leaderboard.ts  localStorage Top-10 per seed partition, deterministic booth rivals, ?event= sanitizer
-    engine.test.ts  80 Vitest tests
+    engine.test.ts  93 Vitest tests
   App.tsx           44 px telemetry bar, canvas stage, attract overlay, Match Report, 36 px ability dock
   styles.css        Cabinet chrome (palette tokens, hairlines, square corners)
 ```

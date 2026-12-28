@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as RPointerEvent, ReactNode } from 'react';
+import type { KeyboardEvent as RKeyboardEvent, PointerEvent as RPointerEvent, ReactNode } from 'react';
 import { Check, Gamepad2, Hand, Keyboard, Maximize, Volume2, VolumeX } from 'lucide-react';
 import { wallsClear } from './game/arena';
 import { ArcadeAudio } from './game/audio';
@@ -29,7 +29,18 @@ import {
   type BoardEntry,
 } from './game/leaderboard';
 import { padAimPoint, padStep, pickPad, releasedButtons, type PadButtons, type PadFrame } from './game/gamepad';
-import { TICK_BAND, TICK_KINDS, eventTotals, sparkline, tickLaneY, toPath } from './game/telemetry';
+import {
+  EVENT_LABELS,
+  TICK_BAND,
+  TICK_KINDS,
+  eventTotals,
+  readoutAt,
+  sampleAt,
+  sparkline,
+  tickLaneY,
+  toPath,
+  type ReadoutTone,
+} from './game/telemetry';
 import { dailySeed, freshSeed, openSeedLabel, type DailySeed } from './game/prng';
 import { Renderer } from './game/renderer';
 import { buildCardModel, downloadScorecard, formatScore, rankTone } from './game/scorecard';
@@ -217,46 +228,108 @@ function Glyph({ kind }: { kind: 'rusher' | 'sniper' | 'jammer' | 'breacher' | '
 
 const TL_W = 1018;
 const TL_H = 60;
-const TICK_LABEL: Record<TelemetryEvent, string> = {
-  lockBreak: 'SMOKE LOCK BREAK',
-  shieldCrack: 'FLASH CRACK',
-  jamCut: 'JAM CUT',
-  breach: 'BREACH',
+const READOUT_TONE: Record<ReadoutTone, string> = {
+  time: 'tone-chalk',
+  relay: 'tone-blue',
+  mult: 'tone-amber',
+  lockBreak: 'tone-mint',
+  shieldCrack: 'tone-chalk',
+  jamCut: 'tone-blue',
+  breach: 'tone-crimson',
 };
 const TICK_LANE: Record<TelemetryEvent, number> = { lockBreak: 0, shieldCrack: 1, jamCut: 2, breach: -1 };
 
-/** 60-second Match Telemetry sparkline: relay integrity (cyan), combo multiplier (amber), event ticks. */
+/**
+ * 60-second Match Telemetry sparkline: relay integrity (cyan), combo multiplier (amber), event ticks.
+ * Hover, touch or focus + arrow keys scrubs the trace one second at a time.
+ */
 function Telemetry({ timeline }: { timeline: TelemetrySample[] }) {
   const sp = sparkline(timeline, TL_W, TL_H, 60, 3, TICK_BAND);
   const totals = eventTotals(timeline);
+  /** Inspected sample index; null shows the legend. */
+  const [at, setAt] = useState<number | null>(null);
+  const readout = at === null ? null : readoutAt(timeline, at);
+  const cursorX = readout ? Math.round((readout.cursorT / 60) * TL_W) : 0;
+
+  const scrub = (e: RPointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    setAt(sampleAt(timeline, ((e.clientX - box.left) / box.width) * 60));
+  };
+  const onKeyDown = (e: RKeyboardEvent) => {
+    const from = at ?? 0;
+    const to: Record<string, number> = {
+      ArrowLeft: from - (e.shiftKey ? 5 : 1),
+      ArrowRight: from + (e.shiftKey ? 5 : 1),
+      Home: 0,
+      End: timeline.length - 1,
+    };
+    if (!(e.key in to)) return;
+    e.preventDefault();
+    setAt(Math.max(0, Math.min(timeline.length - 1, to[e.key])));
+  };
+
   return (
     <div className="card-t">
       <div className="tl-h">
         <span className="tl-title">60S MATCH TELEMETRY</span>
-        <span className="tl-key k-relay">RELAY INTEGRITY</span>
-        <span className="tl-key k-mult">COMBO ×</span>
-        {TICK_KINDS.map((k) => (
-          <span key={k} className={`tl-key tick-${k}`}>
-            {TICK_LABEL[k]} <b>{totals[k]}</b>
-          </span>
-        ))}
-      </div>
-      <svg className="tl" viewBox={`0 0 ${TL_W} ${TL_H}`} width={TL_W} height={TL_H} aria-label="Match telemetry over 60 seconds">
-        <rect x="0.5" y="0.5" width={TL_W - 1} height={TL_H - 1} className="tl-frame" />
-        {sp.acts.map((x) => (
-          <line key={x} x1={Math.round(x) + 0.5} x2={Math.round(x) + 0.5} y1="1" y2={TL_H - 1} className="tl-act" />
-        ))}
-        {sp.ticks.map((t, i) =>
-          TICK_LANE[t.kind] < 0 ? (
-            <rect key={i} x={Math.round(t.x)} y="1" width="1" height={TL_H - 2} className={`tl-tick tick-${t.kind}`} />
-          ) : (
-            <rect key={i} x={Math.round(t.x) - 1} y={tickLaneY(TICK_LANE[t.kind])} width="2" height="3" className={`tl-tick tick-${t.kind}`} />
-          ),
+        <span className="tl-hint">HOVER TO SCRUB</span>
+        <div className={`tl-legend ${readout ? 'off' : ''}`}>
+          <span className="tl-key k-relay">RELAY INTEGRITY</span>
+          <span className="tl-key k-mult">COMBO ×</span>
+          {TICK_KINDS.map((k) => (
+            <span key={k} className={`tl-key tick-${k}`}>
+              {EVENT_LABELS[k]} <b>{totals[k]}</b>
+            </span>
+          ))}
+        </div>
+        {readout && (
+          <div className="tl-pill" aria-hidden>
+            {readout.parts.map((p, i) => (
+              <span key={p.tone} className={READOUT_TONE[p.tone]}>
+                {i > 0 && <i>·</i>}
+                {p.text}
+              </span>
+            ))}
+          </div>
         )}
-        <path d={toPath(sp.minRelay)} className="tl-min" />
-        <path d={toPath(sp.relay)} className="tl-relay" />
-        <path d={toPath(sp.mult)} className="tl-mult" />
-      </svg>
+      </div>
+      <div
+        className="tl-scrub"
+        role="slider"
+        tabIndex={0}
+        aria-label="Match telemetry replay, one second per step"
+        aria-valuemin={0}
+        aria-valuemax={timeline[timeline.length - 1]?.t ?? 0}
+        aria-valuenow={readout?.t ?? 0}
+        aria-valuetext={readout?.text}
+        onPointerMove={scrub}
+        onPointerDown={scrub}
+        onPointerLeave={(e) => {
+          // a focused timeline keeps its second on screen
+          if (document.activeElement !== e.currentTarget) setAt(null);
+        }}
+        onFocus={() => setAt((i) => i ?? 0)}
+        onBlur={() => setAt(null)}
+        onKeyDown={onKeyDown}
+      >
+        <svg className="tl" viewBox={`0 0 ${TL_W} ${TL_H}`} width={TL_W} height={TL_H} aria-hidden>
+          <rect x="0.5" y="0.5" width={TL_W - 1} height={TL_H - 1} className="tl-frame" />
+          {sp.acts.map((x) => (
+            <line key={x} x1={Math.round(x) + 0.5} x2={Math.round(x) + 0.5} y1="1" y2={TL_H - 1} className="tl-act" />
+          ))}
+          {readout && <rect x={Math.min(TL_W - 2, Math.max(1, cursorX))} y="1" width="1" height={TL_H - 2} className="tl-cursor" />}
+          {sp.ticks.map((t, i) =>
+            TICK_LANE[t.kind] < 0 ? (
+              <rect key={i} x={Math.round(t.x)} y="1" width="1" height={TL_H - 2} className={`tl-tick tick-${t.kind}`} />
+            ) : (
+              <rect key={i} x={Math.round(t.x) - 1} y={tickLaneY(TICK_LANE[t.kind])} width="2" height="3" className={`tl-tick tick-${t.kind}`} />
+            ),
+          )}
+          <path d={toPath(sp.minRelay)} className="tl-min" />
+          <path d={toPath(sp.relay)} className="tl-relay" />
+          <path d={toPath(sp.mult)} className="tl-mult" />
+        </svg>
+      </div>
       <div className="tl-axis">
         <span style={{ left: 0 }}>0S</span>
         <span style={{ left: `${(20 / 60) * 100}%` }}>20S · ACT II</span>
@@ -1068,7 +1141,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v2.2</div>
+        <div className="dev">v2.3</div>
       </footer>
     </div>
   );

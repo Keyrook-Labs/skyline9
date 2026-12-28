@@ -192,6 +192,31 @@ export class ArcadeAudio {
     this.tone(58, 0.12, 'sine', 0.35 + intensity * 0.2, 38, 0.16);
   }
 
+  /** Act-break stinger: a detuned low-brass swell (saws + fifth) through a low-pass that opens, then closes. */
+  private brass(root: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.enabled) return;
+    const t = ctx.currentTime;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(180, t);
+    filter.frequency.exponentialRampToValueAtTime(820, t + 0.11);
+    filter.frequency.exponentialRampToValueAtTime(220, t + 0.9);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.09, t + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.95);
+    filter.connect(gain).connect(this.master);
+    for (const freq of [root, root * 1.006, root * 1.5]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(freq, t);
+      o.connect(filter);
+      o.start(t);
+      o.stop(t + 1);
+    }
+  }
+
   playEvent(ev: GameEvent): void {
     switch (ev.type) {
       case 'shot':
@@ -230,7 +255,8 @@ export class ArcadeAudio {
       case 'heartbeat':
         return this.heartbeat(ev.intensity);
       case 'act':
-        return this.tone(440, 0.3, 'triangle', 0.12, 880);
+        // Act II on G2; Act III drops to E2 so Clutch Overtime lands heavier
+        return this.brass(ev.act === 3 ? 82.41 : 98);
       case 'end':
         this.silence();
         if (ev.survived) [0, 4, 7, 12, 16].forEach((s, i) => this.tone(523.25 * Math.pow(2, s / 12), 0.22, 'triangle', 0.14, undefined, i * 0.09));

@@ -97,6 +97,7 @@ t = (−b − √(b² − 4ac)) / 2a
   - Sniper lock: a continuous low-passed sawtooth whose pitch rises with lock progress.
   - Combo chimes: climb a C-major pentatonic scale, so long chains always sound consonant.
   - Lock breaks: each consecutive break starts a step higher up a major chord (880 Hz, then the third, fifth and octave) until a sniper hits the drone. Tier-ups climb a G major triad.
+  - Act breaks: a detuned low-brass swell (saws plus a fifth through a low-pass) on G2 for Act II and E2 for Act III, in step with the 1.6 s stinger.
   - Clutch heartbeat: plays once per second from 10 s remaining and twice per second from 4 s.
 - **Clutch Overtime:** in the last 10 s the timer turns crimson, the HUD rule turns crimson, and the arena vignette pulses with the heartbeat.
 

@@ -12,8 +12,8 @@ import {
   WORLD,
   raycast,
 } from './arena';
-import { ACT_NAMES, MODE_NAMES, TUNING } from './engine';
-import type { Act, Enemy, GameEvent, GameState, Vec } from './types';
+import { MODE_NAMES, TUNING, isPiercing } from './engine';
+import type { Enemy, GameEvent, GameState, Vec } from './types';
 
 export const PALETTE = {
   carbon: '#0A0D12',
@@ -82,10 +82,43 @@ export function pushCallout(list: Callout[], text: string, color: string, x: num
   return next.length > CALLOUT_CAP ? next.slice(next.length - CALLOUT_CAP) : next;
 }
 
-interface ActTick {
-  act: Act;
-  life: number;
-  max: number;
+export interface AbilityArc {
+  /** Recharge progress, 0..1. */
+  frac: number;
+  ready: boolean;
+  color: string;
+}
+
+export interface ReticleHud {
+  smoke: AbilityArc;
+  flash: AbilityArc;
+  rail: AbilityArc & { pierce: boolean };
+}
+
+/**
+ * Model for the diegetic cooldown arcs around the reticle: Smoke Veil (left),
+ * Arc Flash (right), railshot pip (bottom). Null outside live play, so Attract
+ * Mode and the Match Report stay clean.
+ */
+export function reticleHud(s: GameState, attract: boolean): ReticleHud | null {
+  if (attract || s.phase !== 'playing') return null;
+  const p = s.player;
+  const arc = (cd: number, max: number, color: string): AbilityArc => ({
+    frac: Math.max(0, Math.min(1, 1 - cd / max)),
+    ready: cd <= 0,
+    color,
+  });
+  // same alert the dock shows: a sniper is locking the drone, so smoke is the answer
+  const locked = s.enemies.some((e) => e.kind === 'sniper' && e.lockTarget === 'player');
+  const pierce = isPiercing(s);
+  const suppressed = p.suppressed > 0;
+  const fireMax = p.overdrive > 0 ? TUNING.fireIntervalOverdrive : TUNING.fireInterval;
+  const rail = arc(p.fireCd, fireMax, suppressed ? PALETTE.crimson : pierce ? PALETTE.amber : PALETTE.blue);
+  return {
+    smoke: arc(p.smokeCd, TUNING.smokeCooldown, locked ? PALETTE.crimson : PALETTE.mint),
+    flash: arc(p.flashCd, TUNING.flashCooldown, PALETTE.blue),
+    rail: { ...rail, ready: rail.ready && !suppressed, pierce },
+  };
 }
 
 interface Banner {
@@ -104,7 +137,13 @@ export interface ViewOptions {
   frameDt: number;
 }
 
-const ROMAN = ['', 'I', 'II', 'III'];
+/** Reticle HUD geometry in world units (1:1 with CSS pixels at 1280×800). */
+const ARC_RADIUS = 21;
+/** Each arc covers ±50° around its side of the reticle. */
+const ARC_HALF = (50 * Math.PI) / 180;
+/** A ready arc pops at full strength, then settles to this opacity. */
+const ARC_REST = 0.34;
+const ARC_SETTLE = 0.7;
 
 /** Overdrive railshot gold: hotter than the amber UI accent so ×3+ bolts read as "blazing". */
 const GOLD = '#FFC94A';
@@ -134,7 +173,8 @@ export class Renderer {
   private particles: Particle[] = [];
   private banner: Banner | null = null;
   private callouts: Callout[] = [];
-  private actTick: ActTick | null = null;
+  /** Seconds each ability has been ready, for the reticle arcs' fade to rest. */
+  private readyAge = { smoke: 0, flash: 0 };
   private shake = 0;
   private whiteout = 0;
   private beatPulse = 0;
@@ -175,7 +215,7 @@ export class Renderer {
     this.particles = [];
     this.banner = null;
     this.callouts = [];
-    this.actTick = null;
+    this.readyAge = { smoke: 0, flash: 0 };
     this.shake = 0;
     this.relayHeat = [0, 0, 0];
   }
@@ -350,9 +390,6 @@ export class Renderer {
           this.ring(ev.pos.x, ev.pos.y, 60, C.amber, 0.5);
           this.text(ev.pos.x, ev.pos.y + 34, `+${TUNING.coreBonus}`, C.amber, 11, 0.7);
           this.callout(ev.pos.x, ev.pos.y - 32, 'OVERDRIVE // CD RESET', C.amber);
-          break;
-        case 'act':
-          this.actTick = { act: ev.act, life: 2.4, max: 2.4 };
           break;
         case 'heartbeat':
           this.beatPulse = 1;
@@ -717,18 +754,20 @@ export class Renderer {
     if (this.wallLayer) g.drawImage(this.wallLayer, 0, 0, WORLD.w, WORLD.h);
 
     this.drawRelays(s);
+    this.drawActStinger(s, view);
     this.drawJammerTethers(s);
     this.drawSniperBeams(s);
     this.drawCores(s);
     for (const e of s.enemies) this.drawEnemy(e);
     this.drawSmokes(s);
-    this.drawPlayer(s, view);
+    this.drawPlayer(s);
     this.drawTraces(s);
     this.drawPulses(s);
     this.drawParticles(dt);
     this.drawCallouts(dt);
     this.drawMinimap(s);
     this.drawOverlays(s, view, dt);
+    this.drawReticle(s, view, dt);
   }
 
   /** Architectural floor spotlights under each relay: cyan when healthy, crimson pulse under fire, dead metal once breached. */
@@ -1197,7 +1236,7 @@ export class Renderer {
     }
   }
 
-  private drawPlayer(s: GameState, view: ViewOptions): void {
+  private drawPlayer(s: GameState): void {
     const C = PALETTE;
     const g = this.ctx;
     const p = s.player;
@@ -1315,20 +1354,145 @@ export class Renderer {
     g.fillStyle = C.chalk;
     g.fillRect(18, -1, 5 + p.recoil * 3, 2);
     g.restore();
+  }
 
-    if (view.cursor && !view.attract) {
-      const { x, y } = view.cursor;
-      g.strokeStyle = C.chalk;
-      g.lineWidth = 1.5;
-      g.beginPath();
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-        g.moveTo(x + dx * 5, y + dy * 5);
-        g.lineTo(x + dx * 12, y + dy * 12);
-      }
-      g.stroke();
-      g.fillStyle = C.blue;
-      g.fillRect(x - 1.5, y - 1.5, 3, 3);
+  /** Aim crosshair and its cooldown arcs, drawn last so banners and vignettes never cover the aim. */
+  private drawReticle(s: GameState, view: ViewOptions, dt: number): void {
+    const C = PALETTE;
+    const g = this.ctx;
+    const hud = reticleHud(s, view.attract);
+    if (hud) {
+      this.readyAge.smoke = hud.smoke.ready ? this.readyAge.smoke + dt : 0;
+      this.readyAge.flash = hud.flash.ready ? this.readyAge.flash + dt : 0;
     }
+    if (!view.cursor || view.attract) return;
+    const { x, y } = view.cursor;
+    g.strokeStyle = C.chalk;
+    g.lineWidth = 1.5;
+    g.beginPath();
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      g.moveTo(x + dx * 5, y + dy * 5);
+      g.lineTo(x + dx * 12, y + dy * 12);
+    }
+    g.stroke();
+    g.fillStyle = C.blue;
+    g.fillRect(x - 1.5, y - 1.5, 3, 3);
+    if (!hud) return;
+
+    this.drawAbilityArc(x, y, 'left', hud.smoke, this.readyAge.smoke);
+    this.drawAbilityArc(x, y, 'right', hud.flash, this.readyAge.flash);
+
+    // railshot pip: fills from the centre as the coil recharges, wider and amber when the bolt pierces
+    const { rail } = hud;
+    const w = rail.pierce ? 12 : 8;
+    const h = rail.pierce ? 3 : 2;
+    const top = y + ARC_RADIUS - 1;
+    g.fillStyle = rgba(C.carbon, 0.75);
+    g.fillRect(x - w / 2 - 1, top - 1, w + 2, h + 2);
+    g.fillStyle = rgba(rail.color, 0.25);
+    g.fillRect(x - w / 2, top, w, h);
+    g.fillStyle = rgba(rail.color, rail.ready && !rail.pierce ? 0.75 : 1);
+    g.fillRect(x - (w * rail.frac) / 2, top, w * rail.frac, h);
+  }
+
+  /** One ultra-thin arc that fills upward while recharging and fades to rest once ready. */
+  private drawAbilityArc(x: number, y: number, side: 'left' | 'right', arc: AbilityArc, readyAge: number): void {
+    const C = PALETTE;
+    const g = this.ctx;
+    const left = side === 'left';
+    const foot = left ? Math.PI - ARC_HALF : ARC_HALF;
+    const at = (f: number) => foot + (left ? 2 : -2) * ARC_HALF * f;
+    const stroke = (f: number, width: number, style: string) => {
+      g.strokeStyle = style;
+      g.lineWidth = width;
+      g.beginPath();
+      g.arc(x, y, ARC_RADIUS, foot, at(f), !left);
+      g.stroke();
+    };
+    const settle = Math.min(1, readyAge / ARC_SETTLE);
+    const alpha = arc.ready ? 1 - (1 - ARC_REST) * settle : 1;
+    // dark keyline keeps the hairline readable over smoke, relay bloom and wall caps
+    stroke(1, 4, rgba(C.carbon, 0.8 * alpha));
+    if (arc.ready) {
+      stroke(1, 1.5 + (1 - settle), rgba(arc.color, alpha));
+      return;
+    }
+    stroke(1, 1, rgba(arc.color, 0.42));
+    stroke(arc.frac, 2, arc.color);
+    // leading-edge tick marks where the sweep has reached
+    const a = at(arc.frac);
+    g.strokeStyle = C.chalk;
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(x + Math.cos(a) * (ARC_RADIUS - 3), y + Math.sin(a) * (ARC_RADIUS - 3));
+    g.lineTo(x + Math.cos(a) * (ARC_RADIUS + 3), y + Math.sin(a) * (ARC_RADIUS + 3));
+    g.stroke();
+  }
+
+  /**
+   * Act II / III broadcast stinger across the upper-center arena. It is painted
+   * under every hostile and sightline, so the banner can never hide a threat.
+   * Timing comes from engine state (`s.actBanner`).
+   */
+  private drawActStinger(s: GameState, view: ViewOptions): void {
+    const banner = s.actBanner;
+    if (!banner || view.attract || s.phase !== 'playing') return;
+    const C = PALETTE;
+    const g = this.ctx;
+    const age = TUNING.actBannerSeconds - banner.ttl;
+    const alpha = Math.min(1, age / 0.12, banner.ttl / 0.3);
+    const open = 1 - Math.pow(1 - Math.min(1, age / 0.24), 3);
+    const accent = banner.act === 3 ? C.crimson : C.amber;
+
+    // one line, three weights: "ACT II // " · "MID-ROUND SPLIT" · " — SNIPERS & BREACHERS INBOUND"
+    const [head, tail] = banner.label.split(' — ');
+    const [act, name] = head.split(' // ');
+    const runs = [
+      { text: `${act} // `, font: `700 14px ${MONO}`, color: accent, w: 0 },
+      { text: name, font: `700 22px ${DISPLAY}`, color: C.chalk, w: 0 },
+      { text: ` — ${tail}`, font: `600 12px ${MONO}`, color: rgba(C.chalk, 0.75), w: 0 },
+    ];
+    for (const run of runs) {
+      g.font = run.font;
+      run.w = g.measureText(run.text).width;
+    }
+    const textW = runs.reduce((sum, run) => sum + run.w, 0);
+
+    const cx = WORLD.w / 2;
+    const top = 74;
+    const h = 40;
+    const pw = Math.max(680, Math.ceil(textW) + 96) * (0.35 + 0.65 * open);
+    const x0 = Math.round(cx - pw / 2);
+    const x1 = Math.round(cx + pw / 2);
+    g.globalAlpha = alpha;
+    g.fillStyle = rgba(C.carbon, 0.88);
+    g.fillRect(x0, top, x1 - x0, h);
+    g.fillStyle = accent;
+    g.fillRect(x0, top, x1 - x0, 2);
+    g.fillRect(x0, top, 4, h);
+    g.fillRect(x1 - 4, top, 4, h);
+    g.fillStyle = rgba(C.chalk, 0.18);
+    g.fillRect(x0, top + h - 1, x1 - x0, 1);
+    // architectural ticks stepping outwards on both flanks
+    g.fillStyle = rgba(accent, 0.6);
+    for (let i = 0; i < 6; i++) {
+      const len = i === 0 ? 20 : 12;
+      g.fillRect(x0 - 8 - i * 7, top, 1, len);
+      g.fillRect(x1 + 7 + i * 7, top, 1, len);
+    }
+    // type settles in once the plate is wide enough to hold it
+    g.globalAlpha = alpha * Math.max(0, Math.min(1, (open - 0.7) / 0.3));
+    g.textAlign = 'left';
+    g.textBaseline = 'middle';
+    let x = cx - textW / 2;
+    for (const run of runs) {
+      g.font = run.font;
+      g.fillStyle = run.color;
+      g.fillText(run.text, x, top + h / 2 + 1);
+      x += run.w;
+    }
+    g.textBaseline = 'alphabetic';
+    g.globalAlpha = 1;
   }
 
   private drawTraces(s: GameState): void {
@@ -1517,54 +1681,6 @@ export class Renderer {
     this.callouts = alive;
   }
 
-  private drawActTick(dt: number): void {
-    const t = this.actTick;
-    if (!t) return;
-    t.life -= dt;
-    if (t.life <= 0) {
-      this.actTick = null;
-      return;
-    }
-    const C = PALETTE;
-    const g = this.ctx;
-    const age = t.max - t.life;
-    const a = Math.min(1, age / 0.15, t.life / 0.5);
-    const color = t.act === 3 ? C.crimson : C.chalk;
-    const label = `ACT ${ROMAN[t.act]} · ${ACT_NAMES[t.act]}`;
-    // hairline sweeps across the top edge, then the label plate settles in
-    const sweep = Math.min(1, age / 0.35);
-    g.fillStyle = rgba(color, 0.85 * a);
-    g.fillRect(WORLD.w / 2 - (WORLD.w / 2) * sweep, 0, WORLD.w * sweep, 2);
-    g.font = `600 11px ${MONO}`;
-    const tw = Math.ceil(g.measureText(label).width);
-    const pw = tw + 40;
-    const px = WORLD.w / 2 - pw / 2;
-    g.fillStyle = rgba(C.carbon, 0.9 * a);
-    g.fillRect(px, 2, pw, 22);
-    g.strokeStyle = rgba(color, 0.5 * a);
-    g.lineWidth = 1;
-    g.beginPath();
-    // architectural ticks on both flanks
-    for (let i = 0; i < 6; i++) {
-      const len = i === 0 ? 8 : 4;
-      g.moveTo(px - 6 - i * 7 + 0.5, 2);
-      g.lineTo(px - 6 - i * 7 + 0.5, 2 + len);
-      g.moveTo(px + pw + 6 + i * 7 - 0.5, 2);
-      g.lineTo(px + pw + 6 + i * 7 - 0.5, 2 + len);
-    }
-    g.moveTo(px + 0.5, 2);
-    g.lineTo(px + 0.5, 24);
-    g.moveTo(px + pw - 0.5, 2);
-    g.lineTo(px + pw - 0.5, 24);
-    g.stroke();
-    g.fillStyle = rgba(color, a);
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(label, WORLD.w / 2, 13.5);
-    g.textAlign = 'left';
-    g.textBaseline = 'alphabetic';
-  }
-
   private drawMinimap(s: GameState): void {
     const C = PALETTE;
     const g = this.ctx;
@@ -1628,7 +1744,6 @@ export class Renderer {
       g.fillStyle = rgba(C.chalk, this.whiteout * 0.5);
       g.fillRect(0, 0, WORLD.w, WORLD.h);
     }
-    this.drawActTick(dt);
     if (!view.attract && s.t < 1.4 && s.phase === 'playing') {
       const a = Math.min(1, (1.4 - s.t) / 0.4);
       this.drawBannerText('DROP IN', `${MODE_NAMES[s.config.mode]} // ${s.config.seedLabel} // HOLD 3 RELAYS FOR 60.0s`, C.chalk, a);

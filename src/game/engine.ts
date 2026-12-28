@@ -78,6 +78,8 @@ export const TUNING = {
   comboWindow: 2.6,
   /** Multi-kill freeze-frame, rounded to whole ticks (two at 60 Hz). */
   hitStop: 0.035,
+  /** How long the Act II / Act III broadcast stinger stays up. */
+  actBannerSeconds: 1.6,
   coreBonus: 500,
   coreOverdrive: 3,
   coreTtl: 7,
@@ -116,6 +118,12 @@ export const ACT_NAMES: Record<Act, string> = {
 };
 
 export const actAt = (t: number): Act => (t < 20 ? 1 : t < 45 ? 2 : 3);
+
+/** Broadcast stinger copy for the two mid-match act breaks. */
+export const ACT_STINGERS: Record<2 | 3, string> = {
+  2: `ACT II // ${ACT_NAMES[2]} — SNIPERS & BREACHERS INBOUND`,
+  3: `ACT III // ${ACT_NAMES[3]} — ALL RELAYS CONTESTED`,
+};
 
 /** Combo → score multiplier tiers. 3x and above unlocks piercing railshots. */
 export function comboMultiplier(combo: number): number {
@@ -259,6 +267,7 @@ export function createGame(config: GameConfig, opts: CreateOptions = {}): GameSt
     frame: 0,
     phase: 'playing',
     act: 1,
+    actBanner: null,
     player: {
       pos: { ...PLAYER_SPAWN },
       vel: { x: 0, y: 0 },
@@ -793,10 +802,16 @@ export function step(s: GameState, input: InputFrame): void {
   s.buffered.flash = false;
   s.t += dt;
 
-  const act = actAt(s.t);
+  if (s.actBanner) {
+    s.actBanner.ttl -= dt;
+    if (s.actBanner.ttl < dt / 2) s.actBanner = null;
+  }
+  // tolerance: 2700 summed ticks read 44.9999999999987, which must still count as 45 s
+  const act = actAt(s.t + 1e-6);
   if (act !== s.act) {
     s.act = act;
     s.events.push({ type: 'act', act });
+    if (act !== 1) s.actBanner = { act, label: ACT_STINGERS[act], ttl: TUNING.actBannerSeconds };
   }
   const remaining = s.config.duration - s.t;
   if (remaining <= 10 && remaining > 0) {

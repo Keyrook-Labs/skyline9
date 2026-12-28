@@ -23,6 +23,7 @@ import {
   sanitizeSeedCode,
 } from './challenge';
 import {
+  ACT_STINGERS,
   DT,
   KILL_POINTS,
   TUNING,
@@ -67,10 +68,10 @@ import {
   type BoardEntry,
 } from './leaderboard';
 import { dailySeed, hashString, mulberry32 } from './prng';
-import { CALLOUT_CAP, CALLOUT_LIFE, pushCallout, type Callout } from './renderer';
+import { CALLOUT_CAP, CALLOUT_LIFE, PALETTE, pushCallout, reticleHud, type Callout } from './renderer';
 import { CARD_H, CARD_SAFE, CARD_SPARK, CARD_W, buildCardModel, drawScorecard, type CardContext } from './scorecard';
-import { TICK_BAND, eventTotals, sparkline, tickLaneY, toPath } from './telemetry';
-import type { GameEvent, GameState, InputFrame, MatchResult, TelemetrySample, Vec } from './types';
+import { TICK_BAND, eventTotals, readoutAt, sampleAt, sparkline, tickLaneY, toPath } from './telemetry';
+import type { Act, GameEvent, GameState, InputFrame, MatchResult, TelemetrySample, Vec } from './types';
 
 const cfg = (seed = 1234) => makeConfig({ seed, seedLabel: 'TEST', mode: 'open' });
 /** A quiet arena: no scheduled waves or cores, so each test controls every hostile. */
@@ -411,7 +412,7 @@ describe('spectator-pop tactical callouts', () => {
     list = pushCallout(list, 'LOCK BROKEN +250', '#fff', 640, 300);
     list = pushCallout(list, 'JAM CUT +200', '#fff', 660, 305);
     expect(Math.abs(list[0].y - list[1].y)).toBeGreaterThanOrEqual(18);
-    // never pushed into the act-tick strip at the top of the arena
+    // never pushed off the top of the arena
     list = pushCallout([], 'OVERDRIVE // CD RESET', '#fff', 640, -50);
     expect(list[0].y).toBeGreaterThanOrEqual(48);
   });
@@ -500,6 +501,175 @@ describe('attract-mode autopilot', () => {
     // an idle player gets overrun: the arena is genuinely threatening
     const idle = simulate(cfg(5), () => idleInput());
     expect(idle.result!.survived).toBe(false);
+  });
+});
+
+// --------------------------------------------------------- act stingers
+
+describe('3-act broadcast stingers', () => {
+  /** Play an idle, hostile-free match and log every tick a banner is up, plus every act cue. */
+  const broadcast = () => {
+    const s = quiet();
+    const up: Array<{ frame: number; t: number; act: number; label: string; ttl: number }> = [];
+    const cues: Array<[number, Act]> = [];
+    while (s.phase === 'playing') {
+      step(s, idleInput());
+      if (s.actBanner) up.push({ frame: s.frame, t: s.t, ...s.actBanner });
+      for (const ev of s.events) if (ev.type === 'act') cues.push([s.frame, ev.act]);
+    }
+    return { up, cues };
+  };
+
+  it('fires Act II at exactly t = 20 s and Act III at exactly t = 45 s, with one audio cue each', () => {
+    const { up, cues } = broadcast();
+    expect(cues).toEqual([[20 * 60, 2], [45 * 60, 3]]);
+    const [two, three] = [2, 3].map((act) => up.find((x) => x.act === act)!);
+    expect([two.frame, three.frame]).toEqual([1200, 2700]);
+    expect(two.t).toBeCloseTo(20, 9);
+    expect(three.t).toBeCloseTo(45, 9);
+    expect(two.label).toBe('ACT II // MID-ROUND SPLIT — SNIPERS & BREACHERS INBOUND');
+    expect(three.label).toBe('ACT III // CLUTCH OVERTIME — ALL RELAYS CONTESTED');
+  });
+
+  it('counts down for 1.6 s and clears, with nothing on screen outside the two windows', () => {
+    const { up } = broadcast();
+    const window = (from: number) => Array.from({ length: 1.6 * 60 }, (_, i) => from + i);
+    expect(up.map((x) => x.frame)).toEqual([...window(1200), ...window(2700)]);
+    expect(up[0].ttl).toBe(TUNING.actBannerSeconds);
+    expect(up[95].ttl).toBeCloseTo(DT, 9);
+    for (let i = 1; i < 96; i++) expect(up[i].ttl).toBeLessThan(up[i - 1].ttl);
+    expect(broadcast().up).toEqual(up);
+  });
+
+  it('holds still with the world during a multi-kill hit-stop', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 480 };
+    s.actBanner = { act: 2, label: ACT_STINGERS[2], ttl: 1 };
+    s.combo = 12;
+    s.multiplier = 3;
+    s.comboTimer = 2;
+    spawnEnemy(s, 'rusher', { x: 700, y: 480 });
+    spawnEnemy(s, 'rusher', { x: 780, y: 480 });
+    step(s, aimAt(s, { x: 900, y: 480 }, { fire: true }));
+    const held = s.actBanner.ttl;
+    run(s, 2);
+    expect(s.actBanner.ttl).toBe(held);
+    run(s, 1);
+    expect(s.actBanner.ttl).toBeCloseTo(held - DT, 9);
+  });
+
+  it('never fires on a run that is overrun before Act II', () => {
+    const s = quiet();
+    s.relays.forEach((r) => (r.integrity = 1));
+    s.relays.forEach((r) => spawnEnemy(s, 'rusher', { x: r.pos.x, y: r.pos.y - 60 }));
+    run(s, 300);
+    expect(s.phase).toBe('over');
+    expect(s.actBanner).toBeNull();
+  });
+});
+
+// --------------------------------------------------------- reticle arcs
+
+describe('diegetic reticle arcs', () => {
+  it('stay off in Attract Mode and once the match is over', () => {
+    const s = quiet();
+    expect(reticleHud(s, false)).not.toBeNull();
+    expect(reticleHud(s, true)).toBeNull();
+    s.phase = 'over';
+    expect(reticleHud(s, false)).toBeNull();
+  });
+
+  it('sweep with the real Smoke Veil, Arc Flash and railshot cooldowns', () => {
+    const s = quiet();
+    expect(reticleHud(s, false)).toEqual({
+      smoke: { frac: 1, ready: true, color: PALETTE.mint },
+      flash: { frac: 1, ready: true, color: PALETTE.blue },
+      rail: { frac: 1, ready: true, color: PALETTE.blue, pierce: false },
+    });
+    step(s, aimAt(s, { x: 640, y: 400 }, { smoke: true, flash: true, fire: true }));
+    const fired = reticleHud(s, false)!;
+    expect([fired.smoke.frac, fired.flash.frac, fired.rail.frac]).toEqual([0, 0, 0]);
+    run(s, 4 * 60);
+    const mid = reticleHud(s, false)!;
+    expect(mid.smoke.frac).toBeCloseTo(0.5, 9);
+    expect(mid.flash.frac).toBeCloseTo(0.4, 9);
+    expect([mid.smoke.ready, mid.flash.ready, mid.rail.ready]).toEqual([false, false, true]);
+    run(s, 6 * 60 + 1);
+    const full = reticleHud(s, false)!;
+    expect([full.smoke.ready, full.flash.ready]).toEqual([true, true]);
+  });
+
+  it('turn the pip amber when the bolt pierces and crimson when the drone cannot fire or is being locked', () => {
+    const s = quiet();
+    s.multiplier = 3;
+    expect(reticleHud(s, false)!.rail).toMatchObject({ pierce: true, ready: true, color: PALETTE.amber });
+    s.player.suppressed = 1;
+    expect(reticleHud(s, false)!.rail).toMatchObject({ ready: false, color: PALETTE.crimson });
+    spawnEnemy(s, 'sniper', { x: 640, y: 660 }, { lockTarget: 'player', lock: 0.4 });
+    expect(reticleHud(s, false)!.smoke.color).toBe(PALETTE.crimson);
+  });
+});
+
+// ------------------------------------------------------- telemetry inspector
+
+describe('match report telemetry inspector', () => {
+  const calm = (): TelemetrySample[] =>
+    Array.from({ length: 61 }, (_, t) => ({ t, minRelay: 100, avgRelay: 100, combo: 0, mult: 1, events: [] }));
+
+  it('looks up the second that covers the hovered time across 0..60 s', () => {
+    const tl = calm();
+    for (let t = 0; t <= 60; t++) expect(sampleAt(tl, t)).toBe(t);
+    // (26, 27] reads second 27
+    expect([26.01, 26.5, 27, 27.01].map((t) => sampleAt(tl, t))).toEqual([27, 27, 27, 28]);
+    expect([0.01, -4, Number.NaN, 61, 999].map((t) => sampleAt(tl, t))).toEqual([1, 0, 0, 60, 60]);
+  });
+
+  it('formats time, relay integrity, combo and event callouts in a fixed order', () => {
+    const tl = calm();
+    tl[27] = { t: 27, minRelay: 60, avgRelay: 84.3, combo: 18, mult: 3, events: ['lockBreak'] };
+    tl[41] = { t: 41, minRelay: 0, avgRelay: 38.6, combo: 0, mult: 1, events: ['breach', 'shieldCrack', 'jamCut', 'shieldCrack'] };
+    expect(readoutAt(tl, 27)!.text).toBe('T+27s · RELAYS 84% · COMBO ×18 · SMOKE LOCK BREAK');
+    expect(readoutAt(tl, 41)!.text).toBe('T+41s · RELAYS 39% · COMBO ×0 · FLASH CRACK ×2 · JAM CUT · BREACH');
+    expect(readoutAt(tl, 41)!.parts.map((p) => p.tone)).toEqual(['time', 'relay', 'mult', 'shieldCrack', 'jamCut', 'breach']);
+    expect(readoutAt(tl, 0)!.text).toBe('T+0s · RELAYS 100% · COMBO ×0');
+    expect(readoutAt(tl, 60)!.text).toBe('T+60s · RELAYS 100% · COMBO ×0');
+    expect(readoutAt([], 0)).toBeNull();
+  });
+
+  it('parks the cursor on the event ticks the sparkline draws for that second', () => {
+    const tl = calm();
+    tl[27].events = ['lockBreak'];
+    const [tick] = sparkline(tl, 600, 60).ticks;
+    expect((readoutAt(tl, 27)!.cursorT / 60) * 600).toBeCloseTo(tick.x, 1);
+    expect(readoutAt(tl, 0)!.cursorT).toBe(0);
+  });
+
+  it('clamps to the closing sample when the network is overrun early', () => {
+    const s = quiet();
+    run(s, 200); // t = 3.33 s
+    s.relays.forEach((r) => (r.integrity = 1));
+    s.relays.forEach((r) => spawnEnemy(s, 'rusher', { x: r.pos.x, y: r.pos.y - 60 }));
+    run(s, 300);
+    const tl = s.result!.timeline;
+    const last = tl.length - 1;
+    expect(last).toBe(4);
+    expect(tl[last].t).toBeGreaterThan(3);
+    expect(tl[last].t).toBeLessThan(4);
+    expect([3, 3.01, 4, 30, 60, 999].map((t) => sampleAt(tl, t))).toEqual([3, last, last, last, last, last]);
+    expect(readoutAt(tl, 60)).toEqual(readoutAt(tl, last));
+    expect(readoutAt(tl, -3)!.index).toBe(0);
+    expect(readoutAt(tl, last)!.text).toBe(`T+${tl[last].t.toFixed(1)}s · RELAYS 0% · COMBO ×0 · BREACH ×3`);
+  });
+
+  it('reads a real match identically on every replay of the same seed', () => {
+    const scrub = () => {
+      const tl = simulate(cfg(9001), botInput).result!.timeline;
+      return Array.from({ length: 61 }, (_, t) => readoutAt(tl, sampleAt(tl, t))!.text);
+    };
+    const first = scrub();
+    expect(scrub()).toEqual(first);
+    expect(first[0]).toBe('T+0s · RELAYS 100% · COMBO ×0');
+    expect(first.some((line) => line.includes('SMOKE LOCK BREAK') || line.includes('FLASH CRACK'))).toBe(true);
   });
 });
 
@@ -1256,6 +1426,25 @@ describe('arcade audio safety and pitch escalation', () => {
     lockBreak();
     audio.start();
     expect(audio.lockStreak).toBe(0);
+  });
+
+  it('sounds a low-brass pulse per act break, heavier for Act III, silent before a gesture or when muted', () => {
+    const { tones, Context } = fakeAudio();
+    vi.stubGlobal('AudioContext', Context);
+    const audio = new ArcadeAudio();
+    const pulse = (act: Act) => {
+      tones.length = 0;
+      audio.playEvent({ type: 'act', act });
+      return [...tones];
+    };
+    expect(pulse(2)).toEqual([]); // no AudioContext yet
+    audio.unlock();
+    const two = pulse(2);
+    const three = pulse(3);
+    expect([two[0], three[0]]).toEqual([98, 82.41]);
+    expect(Math.max(...two, ...three)).toBeLessThan(200);
+    audio.setEnabled(false);
+    expect(pulse(3)).toEqual([]);
   });
 
   it('starts each combo tier-up higher, and mute schedules nothing', () => {
