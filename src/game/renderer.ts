@@ -12,7 +12,7 @@ import {
   WORLD,
   raycast,
 } from './arena';
-import { ACT_NAMES, TUNING } from './engine';
+import { ACT_NAMES, MODE_NAMES, TUNING } from './engine';
 import type { Act, Enemy, GameEvent, GameState, Vec } from './types';
 
 export const PALETTE = {
@@ -1631,7 +1631,7 @@ export class Renderer {
     this.drawActTick(dt);
     if (!view.attract && s.t < 1.4 && s.phase === 'playing') {
       const a = Math.min(1, (1.4 - s.t) / 0.4);
-      this.drawBannerText('DROP IN', `${s.config.mode === 'daily' ? 'DAILY SEED' : 'OPEN PLAY'} // ${s.config.seedLabel} // HOLD 3 RELAYS FOR 60.0s`, C.chalk, a);
+      this.drawBannerText('DROP IN', `${MODE_NAMES[s.config.mode]} // ${s.config.seedLabel} // HOLD 3 RELAYS FOR 60.0s`, C.chalk, a);
     } else if (this.banner && !view.attract) {
       this.banner.life -= dt;
       const b = this.banner;

@@ -1,10 +1,25 @@
 /**
  * Procedural WebAudio arcade synth. No samples, no speech synthesis.
- * The AudioContext is only created inside a user gesture (unlock()).
+ * The AudioContext is only created inside a user gesture (unlock()). Without
+ * WebAudio every method is a silent no-op.
  */
 import type { GameEvent } from './types';
 
 const PENTATONIC = [0, 2, 4, 7, 9];
+/** Major-chord semitone steps climbed by consecutive Smoke Veil lock breaks. */
+const LOCK_STEPS = [0, 4, 7, 12, 16, 19];
+/** Tier-up arpeggio roots for ×2 / ×3 / ×4: up a G major triad. */
+const TIER_STEPS = [0, 4, 7];
+
+const semitonesUp = (hz: number, n: number): number => hz * Math.pow(2, n / 12);
+
+/** Pitch of the Nth consecutive lock break (1-based), holding at the top step. */
+export const lockBreakFreq = (streak: number): number =>
+  semitonesUp(880, LOCK_STEPS[Math.min(LOCK_STEPS.length, Math.max(1, streak)) - 1]);
+
+/** Root note of the tier-up arpeggio for a ×2..×4 multiplier. */
+export const tierRootFreq = (mult: number): number =>
+  semitonesUp(392, TIER_STEPS[Math.min(TIER_STEPS.length - 1, Math.max(0, mult - 2))]);
 
 export class ArcadeAudio {
   private ctx: AudioContext | null = null;
@@ -13,6 +28,8 @@ export class ArcadeAudio {
   private lockOsc: OscillatorNode | null = null;
   private lockGain: GainNode | null = null;
   private lastShot = 0;
+  private unavailable = false;
+  private streak = 0;
   enabled = true;
 
   /** 'locked' until the first user gesture creates the AudioContext. */
@@ -20,16 +37,31 @@ export class ArcadeAudio {
     return this.ctx ? this.ctx.state : 'locked';
   }
 
+  /** Smoke Veil lock breaks in a row; a sniper hit on the drone or a new match resets it. */
+  get lockStreak(): number {
+    return this.streak;
+  }
+
   /** Call from a click / keydown handler. Safe to call repeatedly. */
   unlock(): void {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => undefined);
       return;
     }
+    // a gamepad drop-in is not a user gesture: wait for a click or key instead of creating a blocked context
+    if (this.unavailable || globalThis.navigator?.userActivation?.hasBeenActive === false) return;
     const Ctor: typeof AudioContext | undefined =
-      window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      globalThis.AudioContext ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return;
-    const ctx = new Ctor();
+    try {
+      this.build(new Ctor());
+    } catch (err) {
+      this.unavailable = true;
+      console.warn('[skyline9] audio unavailable', err);
+    }
+  }
+
+  private build(ctx: AudioContext): void {
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.ratio.value = 6;
@@ -142,7 +174,17 @@ export class ArcadeAudio {
   }
 
   tier(mult: number): void {
-    [0, 4, 7, 12].forEach((s, i) => this.tone(392 * Math.pow(2, (s + mult * 2) / 12), 0.12, 'square', 0.07, undefined, i * 0.05));
+    const root = tierRootFreq(mult);
+    [0, 4, 7, 12].forEach((s, i) => this.tone(semitonesUp(root, s), 0.12, 'square', 0.07, undefined, i * 0.05));
+    // ×3 and ×4 add a soft shimmer two octaves over the root
+    if (mult >= 3) this.tone(root * 4, 0.22, 'sine', 0.02 * (mult - 2), undefined, 0.15);
+  }
+
+  /** Falling zap; from the second break in a streak a quiet fifth rings on top. */
+  private lockBreak(streak: number): void {
+    const f = lockBreakFreq(streak);
+    this.tone(f, 0.18, 'triangle', 0.1, f / 4);
+    if (streak > 1) this.tone(f * 1.5, 0.14, 'sine', 0.045, undefined, 0.04);
   }
 
   heartbeat(intensity: number): void {
@@ -168,11 +210,13 @@ export class ArcadeAudio {
       case 'crack':
         return this.burst(0.2, 0.3, 'bandpass', 900, 2);
       case 'lockBroken':
-        return this.tone(880, 0.18, 'triangle', 0.1, 220);
+        this.streak += 1;
+        return this.lockBreak(this.streak);
       case 'sniperFire':
         this.burst(0.25, 0.35, 'lowpass', 900, 1, 120);
         return this.tone(140, 0.2, 'sawtooth', 0.18, 40);
       case 'playerHit':
+        this.streak = 0;
         return this.tone(180, 0.35, 'square', 0.14, 60);
       case 'breach':
         this.tone(110, 0.6, 'sawtooth', 0.22, 40);
@@ -198,6 +242,7 @@ export class ArcadeAudio {
   }
 
   start(): void {
+    this.streak = 0;
     this.tone(330, 0.08, 'square', 0.1);
     this.tone(660, 0.12, 'square', 0.1, undefined, 0.08);
   }

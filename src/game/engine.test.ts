@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   NAV_NODES,
   WALLS,
@@ -13,10 +13,21 @@ import {
   steerPoint,
   wallsClear,
 } from './arena';
+import { ArcadeAudio, lockBreakFreq, tierRootFreq } from './audio';
 import {
+  SEED_CODE_MAX,
+  challengePartition,
+  challengeSeed,
+  challengeUrl,
+  runCode,
+  sanitizeSeedCode,
+} from './challenge';
+import {
+  DT,
   KILL_POINTS,
   TUNING,
   botInput,
+  buildCoreTimes,
   buildSchedule,
   comboMultiplier,
   createGame,
@@ -44,6 +55,7 @@ import {
   BOARD_SIZE,
   DEFAULT_EVENT_LABEL,
   EVENT_LABEL_MAX,
+  OPEN_PARTITION,
   loadBoard,
   memoryStore,
   projectedPosition,
@@ -58,8 +70,7 @@ import { dailySeed, hashString, mulberry32 } from './prng';
 import { CALLOUT_CAP, CALLOUT_LIFE, pushCallout, type Callout } from './renderer';
 import { CARD_H, CARD_SAFE, CARD_SPARK, CARD_W, buildCardModel, drawScorecard, type CardContext } from './scorecard';
 import { TICK_BAND, eventTotals, sparkline, tickLaneY, toPath } from './telemetry';
-import type { MatchResult, TelemetrySample } from './types';
-import type { GameState, InputFrame, Vec } from './types';
+import type { GameEvent, GameState, InputFrame, MatchResult, TelemetrySample, Vec } from './types';
 
 const cfg = (seed = 1234) => makeConfig({ seed, seedLabel: 'TEST', mode: 'open' });
 /** A quiet arena: no scheduled waves or cores, so each test controls every hostile. */
@@ -978,5 +989,297 @@ describe('score card telemetry strip and event label', () => {
         const b = texts[j];
         expect(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h, `${a.id} × ${b.id}`).toBe(false);
       }
+  });
+});
+
+// ----------------------------------------------- head-to-head challenge seeds
+
+describe('?seed= head-to-head challenge seeds', () => {
+  const fromUrl = (query: string) => challengeSeed(new URLSearchParams(query).get('seed'))!;
+
+  /** Play a challenge code to the end and log every spawn and core drop the player faced. */
+  const faced = (code: string, policy: (s: GameState) => InputFrame) => {
+    const run = challengeSeed(code)!;
+    const s = createGame(makeConfig({ seed: run.seed, seedLabel: run.code, mode: 'challenge' }));
+    const log: string[] = [];
+    while (s.phase === 'playing') {
+      step(s, policy(s));
+      for (const ev of s.events) {
+        // snipers are left out: a code schedules them too, but a perch the player left occupied is skipped
+        if (ev.type === 'coreSpawn' || (ev.type === 'spawn' && ev.kind !== 'sniper'))
+          log.push(`${s.t.toFixed(3)} ${ev.type === 'spawn' ? ev.kind : 'core'} ${ev.pos.x.toFixed(2)},${ev.pos.y.toFixed(2)}`);
+      }
+    }
+    return { log, result: s.result! };
+  };
+
+  it('matching ?seed= strings give the identical 60-second wave layout', () => {
+    const a = fromUrl('seed=C9-GDC27');
+    const b = fromUrl('seed=c9-gdc27&event=GDC+2027'); // a second cabinet, typed in lower case
+    expect(b).toEqual(a);
+    expect(a.code).toBe('C9-GDC27');
+    expect(buildSchedule(b.seed)).toEqual(buildSchedule(a.seed));
+    expect(buildCoreTimes(b.seed)).toEqual(buildCoreTimes(a.seed));
+    expect(faced('C9-GDC27', botInput)).toEqual(faced('c9-gdc27', botInput));
+  });
+
+  it('two players who play differently still face the same spawns, lanes and core drops', () => {
+    const bot = faced('C9-GDC27', botInput).log;
+    const rookie = faced('C9-GDC27', (s) => ({ ...botInput(s), smoke: false, flash: false })).log;
+    const shared = Math.min(bot.length, rookie.length);
+    expect(shared).toBeGreaterThan(40);
+    expect(rookie.slice(0, shared)).toEqual(bot.slice(0, shared));
+  });
+
+  it('different codes give different waves', () => {
+    const a = challengeSeed('C9-GDC27')!;
+    const b = challengeSeed('C9-GDC28')!;
+    expect(b.seed).not.toBe(a.seed);
+    expect(buildSchedule(b.seed)).not.toEqual(buildSchedule(a.seed));
+    expect(new Set(Array.from({ length: 500 }, (_, i) => challengeSeed(`C9-${i}`)!.seed)).size).toBe(500);
+  });
+
+  it('sanitizes malformed and XSS seed strings to a safe code or nothing', () => {
+    expect(sanitizeSeedCode('<script>alert(1)</script>')).toBe('SCRIPTALERT1SCRI');
+    expect(sanitizeSeedCode('"><img src=x onerror=alert(1)>')).toBe('IMGSRCXONERRORAL');
+    expect(sanitizeSeedCode('javascript:alert(document.cookie)')).toBe('JAVASCRIPTALERTD');
+    expect(sanitizeSeedCode("c9'; DROP TABLE--")).toBe('C9DROPTABLE--');
+    expect(sanitizeSeedCode('  c9 gdc\n')).toBe('C9GDC');
+    expect(sanitizeSeedCode('W'.repeat(5000))).toHaveLength(SEED_CODE_MAX);
+    // non-ASCII is dropped, never case-folded into ASCII (ß → SS, ﬁ → FI)
+    for (const junk of [null, undefined, '', '   ', '---', '%%%', '<<>>', '💥', 'ßﬁ９']) {
+      expect(sanitizeSeedCode(junk), String(junk)).toBeNull();
+      expect(challengeSeed(junk), String(junk)).toBeNull();
+    }
+    for (const raw of ['%3Cscript%3E', '../../etc/passwd', 'a\u0000b', '${7*7}', '{{x}}', '__proto__'])
+      expect(sanitizeSeedCode(raw), raw).toMatch(/^[A-Z0-9-]{1,16}$/);
+  });
+
+  it('builds a replayable ?seed=&event= link and drops dev hooks', () => {
+    expect(challengeUrl('https://x.test/skyline9/?qa&warm=12&preview=results#top', 'C9-GDC27', 'GDC 2027')).toBe(
+      'https://x.test/skyline9/?seed=C9-GDC27&event=GDC+2027',
+    );
+    expect(challengeUrl('file:///booth/index.html?seed=OLD', 'C9-GDC27', null)).toBe('file:///booth/index.html?seed=C9-GDC27');
+    const label = "GDC #9 & FRIENDS' +1";
+    const query = new URL(challengeUrl('http://10.0.0.5:8080/', 'C9', label)).searchParams;
+    expect(query.get('seed')).toBe('C9');
+    expect(sanitizeEventLabel(query.get('event'))).toBe(label);
+  });
+
+  it('links minted from Daily or Open Play runs replay the exact same seed', () => {
+    for (const seed of [0, 1, 0x00ab_cdef, dailySeed(new Date('2026-03-18T00:00:00Z')).seed, 0xffff_ffff]) {
+      const code = runCode(seed);
+      expect(code.length).toBeLessThanOrEqual(SEED_CODE_MAX);
+      expect(challengeSeed(code)).toEqual({ code, seed });
+    }
+  });
+
+  it('keeps challenge boards apart and prints the code on the score card', () => {
+    expect(challengePartition('OPEN-PLAY')).not.toBe(OPEN_PARTITION);
+    expect(rivalsFor(challengePartition('C9-GDC27'))).toEqual(rivalsFor(challengePartition('C9-GDC27')));
+    const { g } = recordingContext();
+    const model = buildCardModel({ ...worstCase(), mode: 'challenge', seedLabel: 'W'.repeat(SEED_CODE_MAX) }, 'WWW', 'W'.repeat(EVENT_LABEL_MAX));
+    const header = drawScorecard(g, model, '2026-03-18').texts.find((t) => t.id === 'seed')!;
+    expect(header.text).toContain(`CHALLENGE SEED ${'W'.repeat(SEED_CODE_MAX)}`);
+    expect(header.size).toBeGreaterThanOrEqual(9);
+    expect(header.x + header.w).toBeLessThanOrEqual(CARD_SAFE.x + CARD_SAFE.w);
+  });
+});
+
+// ------------------------------------------------------------------ hit-stop
+
+describe('35ms multi-kill hit-stop', () => {
+  /** A ×3 piercing railshot through two rushers in line. */
+  const doubleKill = () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 480 };
+    s.combo = 12;
+    s.multiplier = 3;
+    s.comboTimer = 2;
+    spawnEnemy(s, 'rusher', { x: 700, y: 480 });
+    spawnEnemy(s, 'rusher', { x: 780, y: 480 });
+    step(s, aimAt(s, { x: 900, y: 480 }, { fire: true }));
+    return s;
+  };
+
+  it('decays deterministically: two frozen 60 Hz ticks, then the world resumes', () => {
+    expect(TUNING.hitStop).toBe(0.035);
+    const decay = () => {
+      const s = doubleKill();
+      return Array.from({ length: 4 }, () => {
+        const sample = { hitStop: s.hitStop, t: s.t, x: s.player.pos.x };
+        step(s, { ...idleInput(), moveX: 1 });
+        return sample;
+      });
+    };
+    const trace = decay();
+    expect(trace.map((x) => x.hitStop)).toEqual([0.035, 0.035 - DT, 0, 0]);
+    // clock and drone hold for exactly two ticks even with the stick pushed
+    expect([trace[1].t, trace[2].t]).toEqual([trace[0].t, trace[0].t]);
+    expect([trace[1].x, trace[2].x]).toEqual([trace[0].x, trace[0].x]);
+    expect(trace[3].t).toBeCloseTo(trace[0].t + DT, 9);
+    expect(trace[3].x).toBeGreaterThan(trace[0].x);
+    expect(decay()).toEqual(trace);
+  });
+
+  it('a single kill never freezes the frame', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 480 };
+    spawnEnemy(s, 'rusher', { x: 700, y: 480 });
+    step(s, aimAt(s, { x: 900, y: 480 }, { fire: true }));
+    expect(s.stats.kills).toBe(1);
+    expect(s.hitStop).toBe(0);
+  });
+
+  it('holds Smoke Veil and Arc Flash presses made during the freeze for the first live tick', () => {
+    const s = doubleKill();
+    const aim = { x: 640, y: 380 };
+    step(s, aimAt(s, aim, { smoke: true }));
+    step(s, aimAt(s, aim, { flash: true }));
+    expect([s.smokes.length, s.pulses.length]).toEqual([0, 0]);
+    step(s, aimAt(s, aim));
+    expect([s.smokes.length, s.pulses.length]).toEqual([1, 1]);
+    expect(s.buffered).toEqual({ smoke: false, flash: false });
+  });
+});
+
+// --------------------------------------------------------------------- audio
+
+/** Minimal WebAudio stand-in that records the start pitch of every synth tone. */
+function fakeAudio() {
+  const tones: number[] = [];
+  const noop = () => undefined;
+  const param = () => ({ value: 0, setValueAtTime: noop, exponentialRampToValueAtTime: noop, setTargetAtTime: noop });
+  const node = <T extends object>(extra: T) => ({ connect: <N>(to: N) => to, start: noop, stop: noop, ...extra });
+  class Context {
+    state = 'running';
+    currentTime = 0;
+    sampleRate = 8;
+    destination = {};
+    resume = () => Promise.resolve();
+    createDynamicsCompressor = () => node({ threshold: param(), ratio: param() });
+    createGain = () => node({ gain: param() });
+    createBiquadFilter = () => node({ type: '', frequency: param(), Q: param() });
+    createBuffer = (_channels: number, length: number) => ({ getChannelData: () => new Float32Array(length) });
+    createBufferSource = () => node({ buffer: null });
+    createOscillator = () => node({ type: '', frequency: { ...param(), setValueAtTime: (hz: number) => void tones.push(hz) } });
+  }
+  return { tones, Context };
+}
+
+const AT: Vec = { x: 0, y: 0 };
+const EVERY_SOUND: GameEvent[] = [
+  { type: 'shot', a: AT, b: AT, pierce: true },
+  { type: 'kill', pos: AT, kind: 'rusher', points: 100, combo: 7, multiplier: 2 },
+  { type: 'comboTier', multiplier: 4 },
+  { type: 'smoke', pos: AT, r: 78 },
+  { type: 'flash', pos: AT, angle: 0, affected: 1 },
+  { type: 'deflect', pos: AT, angle: 0 },
+  { type: 'crack', pos: AT },
+  { type: 'lockBroken', pos: AT, points: 250 },
+  { type: 'sniperFire', a: AT, b: AT, target: 'player' },
+  { type: 'playerHit', pos: AT },
+  { type: 'relayHit', relay: 0, amount: 12 },
+  { type: 'breach', relay: 0 },
+  { type: 'core', pos: AT },
+  { type: 'heartbeat', intensity: 0.5 },
+  { type: 'act', act: 2 },
+  { type: 'end', survived: true },
+  { type: 'end', survived: false },
+];
+
+describe('arcade audio safety and pitch escalation', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const useEverything = (audio: ArcadeAudio) => {
+    audio.unlock();
+    audio.start();
+    audio.setLock(0.5);
+    for (const ev of EVERY_SOUND) audio.playEvent(ev);
+    audio.setEnabled(false);
+    audio.setEnabled(true);
+    audio.silence();
+  };
+
+  it('is a silent no-op when WebAudio is absent', () => {
+    vi.stubGlobal('AudioContext', undefined);
+    vi.stubGlobal('webkitAudioContext', undefined);
+    const audio = new ArcadeAudio();
+    expect(() => useEverything(audio)).not.toThrow();
+    expect(audio.state).toBe('locked');
+  });
+
+  it('survives a throwing AudioContext and stops retrying', () => {
+    let attempts = 0;
+    vi.stubGlobal('AudioContext', function Broken() {
+      attempts += 1;
+      throw new Error('no audio device');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const audio = new ArcadeAudio();
+    expect(() => useEverything(audio)).not.toThrow();
+    audio.unlock();
+    expect([audio.state, attempts, warn.mock.calls.length]).toEqual(['locked', 1, 1]);
+  });
+
+  it('creates no context until the page has had a user gesture', () => {
+    vi.stubGlobal('AudioContext', fakeAudio().Context);
+    vi.stubGlobal('navigator', { userActivation: { hasBeenActive: false } });
+    const audio = new ArcadeAudio();
+    audio.unlock(); // e.g. a gamepad drop-in
+    expect(audio.state).toBe('locked');
+    vi.stubGlobal('navigator', { userActivation: { hasBeenActive: true } });
+    audio.unlock();
+    expect(audio.state).toBe('running');
+  });
+
+  it('climbs a chord on consecutive lock breaks and resets on a sniper hit or new match', () => {
+    const { tones, Context } = fakeAudio();
+    vi.stubGlobal('AudioContext', Context);
+    const audio = new ArcadeAudio();
+    audio.unlock();
+    const lockBreak = () => {
+      tones.length = 0;
+      audio.playEvent({ type: 'lockBroken', pos: AT, points: 250 });
+      return tones[0];
+    };
+    const climb = [lockBreak(), lockBreak(), lockBreak(), lockBreak()];
+    expect(climb).toEqual([1, 2, 3, 4].map(lockBreakFreq));
+    for (let i = 1; i < climb.length; i++) expect(climb[i]).toBeGreaterThan(climb[i - 1]);
+    expect([lockBreakFreq(1), lockBreakFreq(4)]).toEqual([880, 1760]); // root to octave
+    expect(lockBreakFreq(99)).toBe(lockBreakFreq(6));
+    audio.playEvent({ type: 'playerHit', pos: AT });
+    expect(lockBreak()).toBe(880);
+    lockBreak();
+    audio.start();
+    expect(audio.lockStreak).toBe(0);
+  });
+
+  it('starts each combo tier-up higher, and mute schedules nothing', () => {
+    const { tones, Context } = fakeAudio();
+    vi.stubGlobal('AudioContext', Context);
+    const audio = new ArcadeAudio();
+    audio.unlock();
+    const roots = [2, 3, 4].map((multiplier) => {
+      tones.length = 0;
+      audio.playEvent({ type: 'comboTier', multiplier });
+      return tones[0];
+    });
+    expect(roots).toEqual([2, 3, 4].map(tierRootFreq));
+    expect(roots[1]).toBeGreaterThan(roots[0]);
+    expect(roots[2]).toBeGreaterThan(roots[1]);
+    audio.setEnabled(false);
+    tones.length = 0;
+    audio.start();
+    for (const ev of EVERY_SOUND) audio.playEvent(ev);
+    expect(tones).toEqual([]);
+    // the streak keeps counting while muted, so unmuting resumes at the true step
+    audio.playEvent({ type: 'lockBroken', pos: AT, points: 250 });
+    audio.setEnabled(true);
+    audio.playEvent({ type: 'lockBroken', pos: AT, points: 250 });
+    expect(tones[0]).toBe(lockBreakFreq(2));
   });
 });

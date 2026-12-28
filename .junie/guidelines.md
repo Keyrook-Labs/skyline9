@@ -16,13 +16,13 @@ A change is done when `npm run typecheck && npm test && npm run build && npm run
 
 ## Hard rules
 
-1. **The engine stays deterministic and headless.** `src/game/engine.ts`, `arena.ts`, `prng.ts`, `telemetry.ts` and `gamepad.ts` must not touch the DOM, `Math.random`, `Date` or `performance.now()`. Randomness comes from the Mulberry32 state inside `GameState`. Same seed + same inputs must replay bit-for-bit; a test asserts this.
+1. **The engine stays deterministic and headless.** `src/game/engine.ts`, `arena.ts`, `prng.ts`, `challenge.ts`, `telemetry.ts` and `gamepad.ts` must not touch the DOM, `Math.random`, `Date` or `performance.now()`. Randomness comes from the Mulberry32 state inside `GameState`. Same seed + same inputs must replay bit-for-bit; a test asserts this.
 2. **Device input is translated in `App.tsx`, never in the engine.** The engine only sees `InputFrame`. Gamepad mapping logic lives in pure functions in `gamepad.ts` so it can be unit-tested with plain objects.
 3. **The cabinet fits 1280×800 with zero overflow.** The grid is `44px / minmax(0, 1fr) / 36px`. Dock labels that change text sit in fixed-width boxes; indicators that appear and disappear (the `PAD` slot) reserve their space with `visibility`, not `display`. Never add scrollbars or modals.
 4. **Visual language.** Square corners (≤ 2px radius), palette tokens only (`#0A0D12`, `#10151E`, `#F2F4F8`, `#00AEEF`, `#FF3B4E`, `#F5A623`, `#18D49E`), no CSS glow, blur or purple. The CSS hygiene test enforces this. Canvas bloom lives in `renderer.ts` only.
 5. **Score card.** `drawScorecard` must keep every text run inside `CARD_SAFE` with no overlaps, including worst-case data and a 24-character `?event=` label. Add a layout test for every new card element.
 6. **Original IP only.** No third-party game names, characters, maps, sounds or assets. Every visual is drawn in code; every sound is synthesized.
-7. **Untrusted input.** URL parameters (`?event=`, `?warm=`) are sanitized before display. Pilot tags are `[A-Z0-9]{3}`.
+7. **Untrusted input.** URL parameters (`?seed=`, `?event=`, `?warm=`) are sanitized before use. Pilot tags are `[A-Z0-9]{3}`.
 
 ## Code style
 

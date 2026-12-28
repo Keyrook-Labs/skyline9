@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as RPointerEvent, ReactNode } from 'react';
-import { Gamepad2, Hand, Keyboard, Maximize, Volume2, VolumeX } from 'lucide-react';
+import { Check, Gamepad2, Hand, Keyboard, Maximize, Volume2, VolumeX } from 'lucide-react';
 import { wallsClear } from './game/arena';
 import { ArcadeAudio } from './game/audio';
+import { challengePartition, challengeSeed, challengeUrl, runCode } from './game/challenge';
 import {
   ACT_NAMES,
   DT,
+  MODE_NAMES,
   TUNING,
   botInput,
   createGame,
@@ -17,6 +19,7 @@ import {
 } from './game/engine';
 import {
   BOARD_SIZE,
+  DEFAULT_EVENT_LABEL,
   OPEN_PARTITION,
   browserStore,
   loadBoard,
@@ -27,13 +30,13 @@ import {
 } from './game/leaderboard';
 import { padAimPoint, padStep, pickPad, releasedButtons, type PadButtons, type PadFrame } from './game/gamepad';
 import { TICK_BAND, TICK_KINDS, eventTotals, sparkline, tickLaneY, toPath } from './game/telemetry';
-import { dailySeed, freshSeed, openSeedLabel } from './game/prng';
+import { dailySeed, freshSeed, openSeedLabel, type DailySeed } from './game/prng';
 import { Renderer } from './game/renderer';
 import { buildCardModel, downloadScorecard, formatScore, rankTone } from './game/scorecard';
 import type { GameEvent, GameState, InputFrame, MatchResult, TelemetryEvent, TelemetrySample, Vec } from './game/types';
 
 type Screen = 'attract' | 'playing' | 'results';
-type PlayMode = 'daily' | 'open';
+type PlayMode = 'daily' | 'open' | 'challenge';
 
 const IDLE_MS = 20_000;
 const ROMAN = ['', 'I', 'II', 'III'];
@@ -79,6 +82,43 @@ const params = typeof window !== 'undefined' ? new URLSearchParams(window.locati
 const warmSeconds = Math.min(55, Math.max(0, Number(params.get('warm')) || 0));
 /** Booth event label: `?event=GDC+2027` → `GDC 2027` (sanitized, 24 chars max). */
 const eventLabel = sanitizeEventLabel(params.get('event'));
+/** Head-to-head: `?seed=C9-GDC27` → every seeded run on this page plays that wave layout. */
+const challenge = challengeSeed(params.get('seed'));
+/** The seeded mode the cabinet boots into: the linked challenge, else today's Daily Seed. */
+const HOME_MODE: PlayMode = challenge ? 'challenge' : 'daily';
+
+function partitionFor(mode: PlayMode, daily: DailySeed): string {
+  if (mode === 'challenge' && challenge) return challengePartition(challenge.code);
+  return mode === 'daily' ? daily.label : OPEN_PARTITION;
+}
+
+function runFor(mode: PlayMode, daily: DailySeed): { seed: number; label: string } {
+  if (mode === 'challenge' && challenge) return { seed: challenge.seed, label: challenge.code };
+  if (mode === 'daily') return daily;
+  const seed = freshSeed();
+  return { seed, label: openSeedLabel(seed) };
+}
+
+/** Clipboard API, with a hidden-textarea fallback for insecure origins (a LAN IP, a USB stick). */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* permission denied: try the legacy path */
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.readOnly = true;
+  area.style.cssText = 'position:fixed;opacity:0;user-select:text';
+  document.body.appendChild(area);
+  area.select();
+  const ok = document.execCommand('copy');
+  area.remove();
+  return ok;
+}
 
 const idlePad = (): PadFrame => ({
   move: { x: 0, y: 0 },
@@ -258,8 +298,8 @@ export default function App() {
 
   const [screen, setScreenState] = useState<Screen>('attract');
   const screenRef = useRef<Screen>('attract');
-  const [mode, setModeState] = useState<PlayMode>('daily');
-  const modeRef = useRef<PlayMode>('daily');
+  const [mode, setModeState] = useState<PlayMode>(HOME_MODE);
+  const modeRef = useRef<PlayMode>(HOME_MODE);
   const [sfx, setSfx] = useState(true);
   const [kiosk, setKioskState] = useState(false);
   const kioskRef = useRef(false);
@@ -271,7 +311,10 @@ export default function App() {
   const tagRef = useRef('');
   const [saved, setSaved] = useState<number | null>(null);
   const savedRef = useRef<number | null>(null);
-  const [board, setBoard] = useState<BoardEntry[]>(() => loadBoard(store, daily.label, 5));
+  const [board, setBoard] = useState<BoardEntry[]>(() => loadBoard(store, partitionFor(HOME_MODE, daily), 5));
+  /** Outcome of the last Copy Challenge Link press. */
+  const [link, setLink] = useState<{ url: string; ok: boolean } | null>(null);
+  const linkTimer = useRef(0);
   const [idleLeft, setIdleLeft] = useState(20);
   const [padOn, setPadOnState] = useState(false);
   const padOnRef = useRef(false);
@@ -293,7 +336,7 @@ export default function App() {
     padPoint: { x: 640, y: 300 } as Vec,
   });
 
-  const partition = mode === 'daily' ? daily.label : OPEN_PARTITION;
+  const partition = partitionFor(mode, daily);
 
   const setScreen = useCallback((s: Screen) => {
     screenRef.current = s;
@@ -306,8 +349,8 @@ export default function App() {
   const setMode = useCallback((m: PlayMode) => {
     modeRef.current = m;
     setModeState(m);
-    setBoard(loadBoard(store, m === 'daily' ? daily.label : OPEN_PARTITION, 5));
-  }, [store, daily.label]);
+    setBoard(loadBoard(store, partitionFor(m, daily), 5));
+  }, [store, daily]);
   const setKiosk = useCallback((k: boolean) => {
     kioskRef.current = k;
     setKioskState(k);
@@ -323,14 +366,13 @@ export default function App() {
     audioRef.current.silence();
     input.current.keys.clear();
     input.current.fireMouse = false;
-    setBoard(loadBoard(store, modeRef.current === 'daily' ? daily.label : OPEN_PARTITION, 5));
+    setBoard(loadBoard(store, partitionFor(modeRef.current, daily), 5));
     setScreen('attract');
   }, [daily, store, setScreen]);
 
   const startMatch = useCallback(() => {
     const m = modeRef.current;
-    const seed = m === 'daily' ? daily.seed : freshSeed();
-    const label = m === 'daily' ? daily.label : openSeedLabel(seed);
+    const { seed, label } = runFor(m, daily);
     gameRef.current = createGame(makeConfig({ seed, seedLabel: label, mode: m }));
     rendererRef.current?.clearFx();
     const inp = input.current;
@@ -344,6 +386,8 @@ export default function App() {
     setTag('');
     savedRef.current = null;
     setSaved(null);
+    window.clearTimeout(linkTimer.current);
+    setLink(null);
     lastActivity.current = performance.now();
     setScreen('playing');
   }, [daily, setScreen]);
@@ -352,7 +396,7 @@ export default function App() {
     const r = gameRef.current.result;
     const t = tagRef.current;
     if (!r || t.length !== 3 || savedRef.current !== null) return;
-    const part = modeRef.current === 'daily' ? daily.label : OPEN_PARTITION;
+    const part = partitionFor(modeRef.current, daily);
     const { board: b, position } = saveEntry(store, {
       tag: t,
       score: r.score,
@@ -365,13 +409,26 @@ export default function App() {
     savedRef.current = position;
     setSaved(position);
     setBoard(b);
-  }, [daily.label, store]);
+  }, [daily, store]);
 
   const exportCard = useCallback(() => {
     const r = gameRef.current.result;
     if (!r) return;
     downloadScorecard(buildCardModel(r, tagRef.current, eventLabel)).catch((err: unknown) => {
       console.warn('[skyline9] score card export failed', err);
+    });
+  }, []);
+
+  const copyChallenge = useCallback(() => {
+    const { config, result: r } = gameRef.current;
+    if (!r) return;
+    const code = config.mode === 'challenge' ? config.seedLabel : runCode(config.seed);
+    const url = challengeUrl(window.location.href, code, eventLabel === DEFAULT_EVENT_LABEL ? null : eventLabel);
+    void copyText(url).then((ok) => {
+      window.clearTimeout(linkTimer.current);
+      setLink({ url, ok });
+      // a failed copy stays on screen so the link can be selected by hand
+      if (ok) linkTimer.current = window.setTimeout(() => setLink(null), 2000);
     });
   }, []);
 
@@ -396,6 +453,10 @@ export default function App() {
       return {
         screen: screenRef.current,
         audio: audioRef.current.state,
+        mode: s.config.mode,
+        seed: s.config.seed,
+        seedLabel: s.config.seedLabel,
+        waves: s.schedule.map((w) => ({ ...w })),
         t: s.t,
         score: s.score,
         player: { ...s.player.pos, smokeCd: s.player.smokeCd, flashCd: s.player.flashCd, suppressed: s.player.suppressed },
@@ -413,12 +474,13 @@ export default function App() {
 
   useEffect(() => {
     if (params.get('preview') !== 'results') return;
-    const s = createGame(makeConfig({ seed: daily.seed, seedLabel: daily.label, mode: 'daily' }));
+    const { seed, label } = runFor(HOME_MODE, daily);
+    const s = createGame(makeConfig({ seed, seedLabel: label, mode: HOME_MODE }));
     warm(s, 61);
     gameRef.current = s;
     setResult(s.result);
     setTag('C9A');
-    setBoard(loadBoard(store, daily.label, BOARD_SIZE));
+    setBoard(loadBoard(store, partitionFor(HOME_MODE, daily), BOARD_SIZE));
     setScreen('results');
   }, [daily, store, setScreen]);
 
@@ -460,7 +522,7 @@ export default function App() {
         moveY: my,
         aimX: aim.x,
         aimY: aim.y,
-        fire: k.has(' ') || inp.fireMouse || pad.buttons.fire,
+        fire: k.has('j') || inp.fireMouse || pad.buttons.fire,
         smoke: inp.smokeQueued,
         flash: inp.flashQueued,
         glide: glideRef.current && inp.cursorOn && !usePad,
@@ -519,8 +581,7 @@ export default function App() {
             setResult(s.result);
             resultsAt.current = performance.now();
             lastActivity.current = performance.now();
-            const part = modeRef.current === 'daily' ? daily.label : OPEN_PARTITION;
-            setBoard(loadBoard(store, part, BOARD_SIZE));
+            setBoard(loadBoard(store, partitionFor(modeRef.current, daily), BOARD_SIZE));
             setScreen('results');
           }
           break;
@@ -553,7 +614,11 @@ export default function App() {
       if (kioskRef.current && scr !== 'attract') {
         const idle = now - lastActivity.current;
         if (frames % 15 === 0) setIdleLeft(Math.max(0, Math.ceil((IDLE_MS - idle) / 1000)));
-        if (idle > IDLE_MS) goAttract();
+        if (idle > IDLE_MS) {
+          // the next passer-by gets the linked challenge, whatever the last player picked
+          if (challenge) setMode('challenge');
+          goAttract();
+        }
       }
       raf = requestAnimationFrame(loop);
     };
@@ -563,7 +628,7 @@ export default function App() {
       ro.disconnect();
       rendererRef.current = null;
     };
-  }, [daily, store, goAttract, setScreen, startMatch]);
+  }, [daily, store, goAttract, setMode, setScreen, startMatch]);
 
   // ---------------------------------------------------------------- keyboard
   useEffect(() => {
@@ -576,12 +641,13 @@ export default function App() {
       // never let a focused dock button swallow Space / Enter
       if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
       if (scr === 'results') {
-        if (/^[a-z0-9]$/.test(key) && !e.metaKey && !e.ctrlKey) {
+        // !repeat: movement or fire keys still held at the buzzer must not type into the tag
+        if (/^[a-z0-9]$/.test(key) && !e.repeat && !e.metaKey && !e.ctrlKey) {
           if (savedRef.current === null && tagRef.current.length < 3) setTag(tagRef.current + key.toUpperCase());
         } else if (key === 'Backspace') {
           if (savedRef.current === null) setTag(tagRef.current.slice(0, -1));
         } else if (key === 'Enter') saveTag();
-        else if (key === ' ' && performance.now() - resultsAt.current > 900) startMatch();
+        else if (key === ' ' && !e.repeat && performance.now() - resultsAt.current > 900) startMatch();
         else if (key === 'Escape') goAttract();
         return;
       }
@@ -592,12 +658,13 @@ export default function App() {
       if (key === 'g') return setGlide(!glideRef.current);
       if (scr === 'attract') {
         if (key === ' ' || key === 'Enter') startMatch();
-        else if (key === 'n') setMode(modeRef.current === 'daily' ? 'open' : 'daily');
+        else if (key === 'n') setMode(modeRef.current === 'open' ? HOME_MODE : 'open');
         return;
       }
       // playing
       if (key === 'Escape') return goAttract();
-      if (key === 'q') input.current.smokeQueued = true;
+      // !repeat: a Space still held from the drop-in must not throw the veil
+      if (key === 'q' || (key === ' ' && !e.repeat)) input.current.smokeQueued = true;
       else if (key === 'e' || key === 'Shift') input.current.flashQueued = true;
       else input.current.keys.add(key);
     };
@@ -646,6 +713,7 @@ export default function App() {
     (e.target as Element).setPointerCapture?.(e.pointerId);
   };
   const onPointerUp = (e: RPointerEvent) => {
+    audioRef.current.unlock(); // touch grants user activation on release
     if (e.button === 0) input.current.fireMouse = false;
     if (e.pointerType === 'touch') input.current.cursorOn = false;
   };
@@ -667,7 +735,8 @@ export default function App() {
   const attract = screen === 'attract';
   const clutch = hud.remaining <= 10 && screen === 'playing';
   const seedText = attract ? 'AUTOPILOT DEMO' : gameRef.current.config.seedLabel;
-  const seedKind = attract ? 'ATTRACT' : gameRef.current.config.mode === 'daily' ? 'DAILY SEED' : 'OPEN PLAY';
+  const seedKind = attract ? 'ATTRACT' : MODE_NAMES[gameRef.current.config.mode];
+  const homeLabel = challenge ? challenge.code : daily.label;
   const smokeReady = hud.smokeCd <= 0;
   const flashReady = hud.flashCd <= 0;
   const projected = result ? projectedPosition(store, partition, result.score) : 0;
@@ -685,7 +754,7 @@ export default function App() {
             <span>RELAY OVERRIDE</span>
           </div>
         </div>
-        <div className="cell kv seed">
+        <div className={`cell kv seed ${seedText.length > 14 ? 'long' : ''}`}>
           <span className="k">{seedKind}</span>
           <span className="v">{seedText}</span>
         </div>
@@ -754,9 +823,9 @@ export default function App() {
                 <span className="blink">▶</span> {padOn ? 'PRESS START OR A TO DROP IN' : 'PRESS SPACE OR CLICK TO DROP IN'}
               </div>
               <div className="modes" onPointerDown={(e) => e.stopPropagation()}>
-                <button className={mode === 'daily' ? 'sel' : ''} onClick={() => setMode('daily')}>
-                  <span className="k">DAILY SEED</span>
-                  <span className="v">{daily.label}</span>
+                <button className={mode === HOME_MODE ? 'sel' : ''} onClick={() => setMode(HOME_MODE)}>
+                  <span className="k">{MODE_NAMES[HOME_MODE]}</span>
+                  <span className="v">{homeLabel}</span>
                 </button>
                 <button className={mode === 'open' ? 'sel' : ''} onClick={() => setMode('open')}>
                   <span className="k">OPEN PLAY</span>
@@ -766,18 +835,50 @@ export default function App() {
                   <kbd>N</kbd> SWITCH
                 </span>
               </div>
-              <dl className="controls">
-                <dt>MOVE</dt>
-                <dd>WASD / ARROWS · or <kbd>G</kbd> one-hand glide</dd>
-                <dt>RAILSHOT</dt>
-                <dd>LEFT CLICK / SPACE</dd>
-                <dt>SMOKE VEIL</dt>
-                <dd>RIGHT CLICK / Q · breaks sniper locks</dd>
-                <dt>ARC FLASH</dt>
-                <dd>SHIFT / E · stuns, cracks shields</dd>
-                <dt>GAMEPAD</dt>
-                <dd>STICKS MOVE / AIM · RT/A · LB/X · RB/Y</dd>
-              </dl>
+              <div className="kit" role="group" aria-label="Controls and gamepad ready">
+                <div className="kit-h">CONTROLS &amp; GAMEPAD READY</div>
+                <ul>
+                  <li>
+                    <span className="keys">
+                      <kbd>W</kbd>
+                      <kbd>A</kbd>
+                      <kbd>S</kbd>
+                      <kbd>D</kbd>
+                    </span>
+                    <b>MOVE</b>
+                  </li>
+                  <li>
+                    <span className="keys">
+                      <kbd>LMB</kbd>
+                    </span>
+                    <b>RAILSHOT</b>
+                  </li>
+                  <li>
+                    <span className="keys">
+                      <kbd>SPACE</kbd>
+                      <i>/</i>
+                      <kbd>LB</kbd>
+                    </span>
+                    <b>SMOKE VEIL</b>
+                  </li>
+                  <li>
+                    <span className="keys">
+                      <kbd>E</kbd>
+                      <i>/</i>
+                      <kbd>RB</kbd>
+                    </span>
+                    <b>FLASH</b>
+                  </li>
+                  <li className={padOn ? 'live' : ''}>
+                    <span className="keys">
+                      <Gamepad2 size={18} aria-hidden />
+                      <kbd>GAMEPAD</kbd>
+                    </span>
+                    <b>{padOn ? 'CONNECTED' : 'PLUG & PLAY'}</b>
+                  </li>
+                </ul>
+                <div className="kit-f">STICKS MOVE / AIM · RT FIRE · ALSO RMB/Q SMOKE · SHIFT FLASH · J FIRE · G GLIDE</div>
+              </div>
             </section>
             <aside className="side" onPointerDown={(e) => e.stopPropagation()}>
               <Board
@@ -785,7 +886,7 @@ export default function App() {
                 title={
                   <>
                     <span>BOOTH TOP 5</span>
-                    <span className="dim">{mode === 'daily' ? daily.label : 'OPEN PLAY'}</span>
+                    <span className="dim">{mode === 'open' ? 'OPEN PLAY' : homeLabel}</span>
                   </>
                 }
               />
@@ -829,7 +930,7 @@ export default function App() {
               <div className="card-h">
                 <span>MATCH REPORT</span>
                 <span className="dim">
-                  {result.mode === 'daily' ? 'DAILY SEED' : 'OPEN PLAY'} {result.seedLabel}
+                  {MODE_NAMES[result.mode]} {result.seedLabel}
                 </span>
                 <span className={`verdict ${result.survived ? 'ok' : 'bad'}`}>
                   {result.survived ? (result.perfectHold ? 'ZERO-BREACH PERFECT HOLD' : 'CLUTCH SURVIVED') : 'RELAY NETWORK OVERRUN'}
@@ -893,11 +994,20 @@ export default function App() {
                     SAVE TAG <kbd>ENTER</kbd>
                   </button>
                   <button onClick={exportCard}>EXPORT CARD PNG</button>
+                  <button className={`share ${link?.ok ? 'done' : ''}`} onClick={copyChallenge} title={link?.url ?? 'Copy a link that replays these waves'}>
+                    {link?.ok && <Check size={13} aria-hidden />}
+                    <span aria-live="polite">{link ? (link.ok ? 'COPIED' : 'COPY FAILED') : 'COPY CHALLENGE LINK'}</span>
+                  </button>
                   <button className="primary" onClick={startMatch}>
                     PLAY AGAIN <kbd>SPACE</kbd>
                   </button>
                 </div>
               </div>
+              {link && !link.ok && (
+                <div className="idle link-out">
+                  COPY BLOCKED · SELECT THE LINK <span>{link.url}</span>
+                </div>
+              )}
               {kiosk && <div className="idle">KIOSK · RETURNING TO ATTRACT IN {idleLeft}s</div>}
             </div>
           </div>
@@ -909,7 +1019,6 @@ export default function App() {
           <Ring frac={1 - hud.fireCd / TUNING.fireInterval} tone={hud.pierce ? 'amber' : 'blue'} />
           <span className="an w-rail">{hud.pierce ? 'RAILSHOT · PIERCE' : 'RAILSHOT'}</span>
           <kbd>LMB</kbd>
-          <kbd>SPC</kbd>
         </div>
         <button
           className={`slot-a ${smokeReady ? 'ready' : ''} ${hud.lockOnYou > 0 ? 'alert' : ''}`}
@@ -918,6 +1027,7 @@ export default function App() {
           <Ring frac={1 - hud.smokeCd / TUNING.smokeCooldown} tone={hud.lockOnYou > 0 ? 'crimson' : 'mint'} />
           <span className="an w-smoke">{hud.lockOnYou > 0 ? 'LOCKED · SMOKE' : 'SMOKE VEIL'}</span>
           <span className="cd">{smokeReady ? 'RDY' : hud.smokeCd.toFixed(1)}</span>
+          <kbd>SPC</kbd>
           <kbd>RMB</kbd>
           <kbd>Q</kbd>
         </button>
@@ -958,7 +1068,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v2.1</div>
+        <div className="dev">v2.2</div>
       </footer>
     </div>
   );

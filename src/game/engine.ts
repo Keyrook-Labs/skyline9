@@ -44,6 +44,7 @@ import type {
   InputFrame,
   MatchResult,
   Rank,
+  RunMode,
   SpawnEvent,
   Stats,
   TelemetryEvent,
@@ -75,7 +76,8 @@ export const TUNING = {
   sniperConfuse: 1.6,
   suppressTime: 1.2,
   comboWindow: 2.6,
-  hitStop: 0.028,
+  /** Multi-kill freeze-frame, rounded to whole ticks (two at 60 Hz). */
+  hitStop: 0.035,
   coreBonus: 500,
   coreOverdrive: 3,
   coreTtl: 7,
@@ -99,6 +101,13 @@ const RELAY_DAMAGE = { rusher: 14, breacher: 28, sniperShot: 12, jamPerSecond: 4
 
 /** Breacher front shield covers ±65° around its facing. */
 const SHIELD_COS = Math.cos((65 * Math.PI) / 180);
+
+export const MODE_NAMES: Record<RunMode, string> = {
+  daily: 'DAILY SEED',
+  open: 'OPEN PLAY',
+  challenge: 'CHALLENGE SEED',
+  attract: 'AUTOPILOT',
+};
 
 export const ACT_NAMES: Record<Act, string> = {
   1: 'OPENING CONTACT',
@@ -278,6 +287,7 @@ export function createGame(config: GameConfig, opts: CreateOptions = {}): GameSt
     comboTimer: 0,
     multiplier: 1,
     hitStop: 0,
+    buffered: { smoke: false, flash: false },
     lastBeat: -1,
     stats: emptyStats(),
     events: [],
@@ -771,9 +781,16 @@ export function step(s: GameState, input: InputFrame): void {
   s.frame += 1;
   if (s.hitStop > 0) {
     // micro freeze-frame: the world holds still for a beat on multi-kills
-    s.hitStop = Math.max(0, s.hitStop - dt);
+    s.hitStop -= dt;
+    if (s.hitStop < dt / 2) s.hitStop = 0;
+    s.buffered.smoke ||= input.smoke;
+    s.buffered.flash ||= input.flash;
     return;
   }
+  const smoke = input.smoke || s.buffered.smoke;
+  const flash = input.flash || s.buffered.flash;
+  s.buffered.smoke = false;
+  s.buffered.flash = false;
   s.t += dt;
 
   const act = actAt(s.t);
@@ -811,8 +828,8 @@ export function step(s: GameState, input: InputFrame): void {
   s.pulses = s.pulses.filter((pu) => pu.ttl > 0);
   for (const r of s.relays) r.hitFlash = Math.max(0, r.hitFlash - dt);
 
-  if (input.smoke && s.player.smokeCd <= 0) deploySmoke(s, { x: input.aimX, y: input.aimY });
-  if (input.flash && s.player.flashCd <= 0) fireFlash(s);
+  if (smoke && s.player.smokeCd <= 0) deploySmoke(s, { x: input.aimX, y: input.aimY });
+  if (flash && s.player.flashCd <= 0) fireFlash(s);
   if (input.fire && s.player.fireCd <= 0 && s.player.suppressed <= 0) fireRailshot(s);
 
   updateEnemies(s, dt);

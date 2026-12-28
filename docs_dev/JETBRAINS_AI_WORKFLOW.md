@@ -7,7 +7,7 @@ This page records what in the repository supports a JetBrains IDE workflow, and 
 | File | Purpose |
 | --- | --- |
 | `.idea/runConfigurations/Dev_Server.xml` | npm run configuration **Dev Server** → `npm run dev` (Vite on http://localhost:5173) |
-| `.idea/runConfigurations/Run_Tests.xml` | npm run configuration **Run Tests** → `npm test` (Vitest, 65 tests) |
+| `.idea/runConfigurations/Run_Tests.xml` | npm run configuration **Run Tests** → `npm test` (Vitest, 80 tests) |
 | `.idea/runConfigurations/Build_Pages.xml` | npm run configuration **Build Pages** → `npm run build:pages` (static bundle in `docs/`) |
 | `.junie/guidelines.md` | Project rules for Junie and other agents: determinism, 1280×800 fit, palette, score card safe area, original IP |
 | `.gitignore` | Ignores personal `.idea/` state but keeps `.idea/runConfigurations/` shared |

@@ -2,6 +2,7 @@
  * Booth Score Card: renders a 1200×630 broadcast stat card to an offscreen
  * canvas and downloads it as skyline9-scorecard.png.
  */
+import { MODE_NAMES } from './engine';
 import { DEFAULT_EVENT_LABEL } from './leaderboard';
 import { DISPLAY, MONO, PALETTE } from './renderer';
 import { TICK_BAND, sparkline, tickLaneY, type SparkPoint } from './telemetry';
@@ -45,7 +46,7 @@ export function buildCardModel(r: MatchResult, tag: string, event: string = DEFA
     score: formatScore(r.score),
     headline: r.survived ? (r.perfectHold ? 'ZERO-BREACH PERFECT HOLD' : 'RELAYS HELD // CLUTCH SURVIVED') : 'RELAY NETWORK OVERRUN',
     seed: r.seedLabel,
-    mode: r.mode === 'daily' ? 'DAILY SEED' : 'OPEN PLAY',
+    mode: MODE_NAMES[r.mode],
     event,
     timeline: r.timeline ?? [],
     duration: 60,

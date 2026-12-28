@@ -16,7 +16,7 @@ The design choices follow from these constraints:
 | Readable from two metres | 7-colour palette with fixed meanings: blue = you and your relays, crimson = hostile, amber = bonus or warning, mint = a counter landed, chalk = neutral. No hue is used decoratively. |
 | No reading required | Shape-first enemies (chevron, diamond, hex ring, kite + shield arc). Telegraphs are geometric: the sniper's laser band narrows from 18 px to 2 px over 1.3 s, so the watching crowd can feel the timing. |
 | Short sessions with a skill ceiling | Combo tiers (×2 / ×3 / ×4) unlock a piercing railshot at ×3, so a good player's last 15 seconds look visibly different from a beginner's. |
-| A public, comparable result | A Daily Seed shared by every cabinet, a per-seed Top-10 board, and an exportable 1200×630 score card. |
+| A public, comparable result | A Daily Seed shared by every cabinet, `?seed=` challenge links for head-to-head play, a per-seed Top-10 board, and an exportable 1200×630 score card. |
 | Booth staff aren't developers | Kiosk Mode (`K`) hides dev chrome and returns to attract after 20 s idle. Fullscreen is `F`. Audio starts only after a user gesture, and the demo bot never makes sound. |
 
 ### Counter-play matrix
@@ -38,6 +38,7 @@ The engine (`src/game/engine.ts`) is a pure fixed-timestep simulation:
 - The engine never calls `Math.random()`, never reads `Date.now()` or `performance.now()`, and never touches the DOM. All randomness comes from a Mulberry32 state stored *inside* `GameState` as a plain number, so a state snapshot fully describes the match.
 - The wave schedule is generated up front from the seed (`buildSchedule`) with a separate Mulberry32 stream. As a result, the schedule doesn't depend on what the player does: two fans on the same Daily Seed see the same rushers from the same lanes at the same times, whatever happened earlier in their runs.
 - The Daily Seed is `FNV-1a("SKYLINE9::RELAY-OVERRIDE::" + UTC date)`. Using the UTC date means every cabinet at a venue agrees on the seed regardless of the machine's timezone.
+- A challenge seed is `FNV-1a("SKYLINE9::CHALLENGE::" + code)`, where the code is the sanitized `?seed=` value. Links copied from Daily or Open Play runs use `RUN-XXXXXXXX`, which carries the 32-bit seed itself.
 
 Mulberry32, for reference:
 
@@ -86,7 +87,7 @@ t = (−b − √(b² − 4ac)) / 2a
 ## 4. Game feel
 
 - **Railshot:** hitscan, so there is no projectile lag. Each shot applies 4 px of visual recoil and a 70 px/s backward impulse on the drone, draws a 0.14 s fading trace (amber when piercing), and throws directional sparks at the impact point.
-- **Hit-stop:** a railshot that kills two or more hostiles freezes the simulation for 28 ms (two ticks). The freeze happens inside the deterministic engine, so it is reproducible and the 60 s clock doesn't count it.
+- **Hit-stop:** a railshot that kills two or more hostiles freezes the simulation for 35 ms, which is two ticks at 60 Hz. The freeze happens inside the deterministic engine, so it is reproducible and the 60 s clock doesn't count it. Smoke or Flash pressed during the freeze fires on the first live tick.
 - **Screen shake:** sized by event (kill 1.6 px, multi-kill 4, suppressed 6, relay breach 9) with exponential decay. Small enough not to blur telemetry.
 - **Telegraphs before damage:** the sniper's narrowing beam and closing reticle, the jammer's animated tether with packets flowing *out of* the relay, the breacher's chalk shield arc, and a crimson ring at every spawn.
 - **Audio** is all synthesized:
@@ -95,6 +96,7 @@ t = (−b − √(b² − 4ac)) / 2a
   - Arc Flash: sawtooth sweep from 220 Hz to 2.4 kHz.
   - Sniper lock: a continuous low-passed sawtooth whose pitch rises with lock progress.
   - Combo chimes: climb a C-major pentatonic scale, so long chains always sound consonant.
+  - Lock breaks: each consecutive break starts a step higher up a major chord (880 Hz, then the third, fifth and octave) until a sniper hits the drone. Tier-ups climb a G major triad.
   - Clutch heartbeat: plays once per second from 10 s remaining and twice per second from 4 s.
 - **Clutch Overtime:** in the last 10 s the timer turns crimson, the HUD rule turns crimson, and the arena vignette pulses with the heartbeat.
 

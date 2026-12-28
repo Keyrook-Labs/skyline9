@@ -14,7 +14,7 @@ export interface Rect {
 
 export type RelayId = 'ALPHA' | 'CENTER' | 'BRAVO';
 export type EnemyKind = 'rusher' | 'sniper' | 'jammer' | 'breacher';
-export type RunMode = 'daily' | 'open' | 'attract';
+export type RunMode = 'daily' | 'open' | 'challenge' | 'attract';
 export type Phase = 'playing' | 'over';
 export type Act = 1 | 2 | 3;
 export type Rank = 'S+' | 'S' | 'A' | 'B' | 'C';
@@ -231,7 +231,10 @@ export interface GameState {
   combo: number;
   comboTimer: number;
   multiplier: number;
+  /** Seconds of multi-kill freeze-frame left; above 0 means the next tick is frozen. */
   hitStop: number;
+  /** Ability presses made during a freeze-frame, applied on the first live tick. */
+  buffered: { smoke: boolean; flash: boolean };
   lastBeat: number;
   stats: Stats;
   events: GameEvent[];
