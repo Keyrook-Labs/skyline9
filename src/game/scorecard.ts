@@ -2,8 +2,10 @@
  * Booth Score Card: renders a 1200×630 broadcast stat card to an offscreen
  * canvas and downloads it as skyline9-scorecard.png.
  */
+import { DEFAULT_EVENT_LABEL } from './leaderboard';
 import { DISPLAY, MONO, PALETTE } from './renderer';
-import type { MatchResult, Rank } from './types';
+import { TICK_BAND, sparkline, tickLaneY, type SparkPoint } from './telemetry';
+import type { MatchResult, Rank, TelemetryEvent, TelemetrySample } from './types';
 
 export const CARD_W = 1200;
 export const CARD_H = 630;
@@ -22,7 +24,12 @@ export interface CardModel {
   headline: string;
   seed: string;
   mode: string;
+  /** Booth event label (`?event=`), already sanitized. */
+  event: string;
   stats: CardStat[];
+  timeline: TelemetrySample[];
+  /** Match length the timeline is scaled to. */
+  duration: number;
 }
 
 export const rankTone = (rank: Rank): CardStat['tone'] =>
@@ -31,7 +38,7 @@ export const rankTone = (rank: Rank): CardStat['tone'] =>
 export const formatScore = (n: number): string => Math.max(0, Math.round(n)).toString().padStart(6, '0');
 
 /** Pure, testable model of what the card shows. */
-export function buildCardModel(r: MatchResult, tag: string): CardModel {
+export function buildCardModel(r: MatchResult, tag: string, event: string = DEFAULT_EVENT_LABEL): CardModel {
   return {
     tag: tag || '---',
     rank: r.rank,
@@ -39,6 +46,9 @@ export function buildCardModel(r: MatchResult, tag: string): CardModel {
     headline: r.survived ? (r.perfectHold ? 'ZERO-BREACH PERFECT HOLD' : 'RELAYS HELD // CLUTCH SURVIVED') : 'RELAY NETWORK OVERRUN',
     seed: r.seedLabel,
     mode: r.mode === 'daily' ? 'DAILY SEED' : 'OPEN PLAY',
+    event,
+    timeline: r.timeline ?? [],
+    duration: 60,
     stats: [
       { label: 'RELAYS HELD', value: `${r.relaysHeld}/3`, tone: r.relaysHeld === 3 ? 'mint' : r.relaysHeld > 0 ? 'amber' : 'crimson' },
       { label: 'PEAK COMBO', value: `×${r.stats.peakCombo}`, tone: 'amber' },
@@ -57,6 +67,17 @@ const toneColor = (t: CardStat['tone']): string =>
 
 /** Inner safe area: everything drawn must stay inside the floor panel. */
 export const CARD_SAFE = { x: 48, y: 40, w: CARD_W - 88, h: CARD_H - 80 } as const;
+
+/** 60-second Match Telemetry strip on the card (full content width, above the footer). */
+export const CARD_SPARK = { x: 84, y: 510, w: CARD_W - 168, h: 46 } as const;
+
+export const TICK_COLOR: Record<TelemetryEvent, string> = {
+  lockBreak: PALETTE.mint,
+  shieldCrack: PALETTE.chalk,
+  jamCut: PALETTE.blue,
+  breach: PALETTE.crimson,
+};
+const TICK_LANE: Record<TelemetryEvent, number> = { lockBreak: 0, shieldCrack: 1, jamCut: 2, breach: -1 };
 
 /** The subset of CanvasRenderingContext2D the card needs (lets tests record the layout). */
 export type CardContext = Pick<
@@ -173,7 +194,7 @@ export function drawScorecard(g: CardContext, model: CardModel, dateLabel: strin
   g.fillStyle = C.blue;
   text('subtitle', '// RELAY OVERRIDE', title.x + title.w + 16, 106, 600, 16, MONO, 'left', headRoom - title.w - 16);
   g.fillStyle = 'rgba(242,244,248,0.55)';
-  text('seed', `CLOUD9 BOOTH ARCADE  ·  ${model.mode} ${model.seed}  ·  ${dateLabel}`, L, 134, 500, 13, MONO, 'left', headRoom);
+  text('seed', `CLOUD9 BOOTH ARCADE  ·  ${model.event}  ·  ${model.mode} ${model.seed}  ·  ${dateLabel}`, L, 134, 500, 13, MONO, 'left', headRoom);
 
   // rank badge
   const rc = toneColor(rankTone(model.rank));
@@ -195,23 +216,84 @@ export function drawScorecard(g: CardContext, model: CardModel, dateLabel: strin
   text('headline', model.headline, gx, 308, 700, 18, DISPLAY, 'left', colW);
 
   // tactical stats grid 4×2
-  const gy = 340;
+  const gy = 330;
   const cw = colW / 4;
   model.stats.forEach((st, i) => {
     const x = gx + (i % 4) * cw;
-    const y = gy + Math.floor(i / 4) * 92;
+    const y = gy + Math.floor(i / 4) * 78;
     g.fillStyle = 'rgba(242,244,248,0.12)';
     g.fillRect(x, y, cw - 14, 1);
     g.fillStyle = 'rgba(242,244,248,0.55)';
     text(`stat${i}.label`, st.label, x, y + 22, 500, 11, MONO, 'left', cw - 14);
     g.fillStyle = toneColor(st.tone);
-    text(`stat${i}.value`, st.value, x, y + 62, 700, 32, MONO, 'left', cw - 14);
+    text(`stat${i}.value`, st.value, x, y + 56, 700, 32, MONO, 'left', cw - 14);
   });
 
+  // 60-second Match Telemetry: relay integrity (cyan), combo multiplier (amber), event ticks
+  const S = CARD_SPARK;
+  g.fillStyle = 'rgba(242,244,248,0.55)';
+  const sparkTitle = text('sparkTitle', '60S MATCH TELEMETRY', L, S.y - 12, 600, 11, MONO);
+  let lx = R;
+  const legend: Array<[string, string, string]> = [
+    ['legend.breach', 'BREACH', C.crimson],
+    ['legend.jamCut', 'JAM CUT', C.blue],
+    ['legend.shieldCrack', 'FLASH CRACK', C.chalk],
+    ['legend.lockBreak', 'SMOKE LOCK BREAK', C.mint],
+    ['legend.mult', 'COMBO \u00d7', C.amber],
+    ['legend.relay', 'RELAY INTEGRITY', C.blue],
+  ];
+  for (const [id, label, color] of legend) {
+    g.fillStyle = 'rgba(242,244,248,0.55)';
+    const box = text(id, label, lx, S.y - 12, 500, 10, MONO, 'right', lx - sparkTitle.x - sparkTitle.w - 24);
+    g.fillStyle = color;
+    g.fillRect(box.x - 16, S.y - 17, 10, 2);
+    lx = box.x - 30;
+  }
+  drawSpark(g, model, S.x, S.y, S.w, S.h);
+
   g.fillStyle = 'rgba(242,244,248,0.4)';
-  text('footer', '60-SECOND TACTICAL REFLEX  ·  SKY\u2019S THE LIMIT 2026  ·  CAN YOU HOLD ALL THREE?', L, CARD_H - 62, 500, 12, MONO, 'left', R - L);
+  text('footer', `60-SECOND TACTICAL REFLEX  ·  ${model.event}  ·  CAN YOU HOLD ALL THREE?`, L, CARD_H - 58, 500, 12, MONO, 'left', R - L);
   g.textAlign = 'left';
   return { width: CARD_W, height: CARD_H, texts };
+}
+
+function polyline(g: CardContext, pts: readonly SparkPoint[], ox: number, oy: number): void {
+  g.beginPath();
+  pts.forEach((p, i) => (i ? g.lineTo(ox + p.x, oy + p.y) : g.moveTo(ox + p.x, oy + p.y)));
+  g.stroke();
+}
+
+/** Draw the telemetry strip into a w×h box at (x, y). Every mark stays inside the box. */
+export function drawSpark(g: CardContext, model: Pick<CardModel, 'timeline' | 'duration'>, x: number, y: number, w: number, h: number): void {
+  const C = PALETTE;
+  g.fillStyle = 'rgba(0,0,0,0.35)';
+  g.fillRect(x, y, w, h);
+  g.strokeStyle = 'rgba(242,244,248,0.12)';
+  g.lineWidth = 1;
+  g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  const sp = sparkline(model.timeline, w, h, model.duration, 3, TICK_BAND);
+  g.strokeStyle = 'rgba(242,244,248,0.08)';
+  g.beginPath();
+  for (const ax of sp.acts) {
+    g.moveTo(x + Math.round(ax) + 0.5, y + 1);
+    g.lineTo(x + Math.round(ax) + 0.5, y + h - 1);
+  }
+  g.stroke();
+  for (const t of sp.ticks) {
+    g.fillStyle = TICK_COLOR[t.kind];
+    const tx = x + Math.round(t.x) - 1;
+    if (TICK_LANE[t.kind] < 0) g.fillRect(tx + 0.5, y + 1, 1, h - 2);
+    else g.fillRect(tx, y + tickLaneY(TICK_LANE[t.kind]), 2, 3);
+  }
+  if (sp.relay.length < 2) return;
+  g.lineWidth = 1;
+  g.strokeStyle = 'rgba(0,174,239,0.35)';
+  polyline(g, sp.minRelay, x, y);
+  g.lineWidth = 2;
+  g.strokeStyle = C.blue;
+  polyline(g, sp.relay, x, y);
+  g.strokeStyle = C.amber;
+  polyline(g, sp.mult, x, y);
 }
 
 export function renderScorecard(model: CardModel, date = new Date()): HTMLCanvasElement {

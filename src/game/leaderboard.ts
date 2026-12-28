@@ -38,6 +38,28 @@ export function sanitizeTag(raw: string): string | null {
   return clean.length === 3 ? clean : null;
 }
 
+export const DEFAULT_EVENT_LABEL = 'SKY\u2019S THE LIMIT 2026';
+export const EVENT_LABEL_MAX = 24;
+
+/**
+ * Booth event label from `?event=GDC+2027`: upper-case, a safe glyph set
+ * (letters, digits, space and ' . - # / + & :), collapsed whitespace, 24 chars.
+ * Empty or missing input falls back to the default label.
+ */
+export function sanitizeEventLabel(raw: string | null | undefined): string {
+  const clean = (raw ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[\u2018\u2019`]/g, "'")
+    .replace(/[^A-Z0-9 '.\-#/+&:]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, EVENT_LABEL_MAX)
+    .trim();
+  return clean || DEFAULT_EVENT_LABEL;
+}
+
 const RIVAL_TAGS = ['SKY', 'ACE', 'FOX', 'PIX', 'MAX', 'DUB', 'OKO', 'WAV', 'TEK', 'NIM', 'BYT', 'KOA'];
 
 /** Pre-seeded booth rivals, deterministic per partition so every cabinet shows the same board. */

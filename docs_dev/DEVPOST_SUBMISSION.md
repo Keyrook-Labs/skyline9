@@ -6,7 +6,7 @@
 
 **Tagline (≤ 200 chars):** A 60-second tactical reflex arcade game for the Cloud9 booth: hold three Sky-Relays, smoke the sniper locks, flash the shields, and post your rank. Same Daily Seed for everyone in line.
 
-**Built with:** TypeScript, React 19, Vite, HTML5 Canvas 2D, Web Audio API, Vitest, localStorage, JetBrains Mono (font)
+**Built with:** TypeScript, React 19, Vite, HTML5 Canvas 2D, Web Audio API, Gamepad API, Vitest, localStorage, JetBrains WebStorm run configurations, JetBrains Mono (font)
 
 **Try it:** `docs/index.html` via GitHub Pages (static bundle, relative paths, works offline)
 
@@ -35,7 +35,10 @@ Booth features:
 - an **attract mode** in which a deterministic autopilot plays the real engine live;
 - a **Daily Booth Seed**, so every cabinet and every fan in line gets the same 60 seconds;
 - a **3-letter tag** on a per-seed Top-10 board;
-- a **one-click PNG score card**;
+- a **60-second Match Telemetry sparkline** on the Match Report: relay integrity (cyan), combo multiplier (amber) and ticks for every smoke lock break, flash crack, jam cut and breach;
+- a **one-click PNG score card** (1200×630) carrying the same sparkline and the booth event label;
+- **plug-in gamepad support** (Xbox / DualSense, standard mapping): left stick moves, right stick aims, `RT`/`A` fires, `LB`/`X` smokes, `RB`/`Y` flashes, `Start`/`A` drops in and plays again, with a `PAD` dock indicator;
+- a **configurable booth label** via `?event=GDC+2027`, shown on the attract screen and the score card;
 - a **Kiosk Mode** that hides dev chrome and returns to attract after 20 s idle;
 - full **one-hand glide / touch** controls.
 
@@ -46,8 +49,12 @@ Booth features:
 - `renderer.ts`: a DPR-scaled Canvas 2D renderer with a cached blueprint layer, narrowing sniper telegraphs, smoke clouds, directional sparks, event-sized screen shake and a tactical minimap.
 - `audio.ts`: a WebAudio synth that starts only after a user gesture and can be muted. It covers the railshot transient, a band-passed smoke hiss, the flash sweep, a sniper-lock hum, pentatonic combo chimes and the clutch heartbeat. It never uses speech synthesis.
 - `scorecard.ts` and `leaderboard.ts`: an offscreen 1200×630 PNG card, and a localStorage Top-10 partitioned by seed with deterministic booth rivals.
-- **50 Vitest tests** cover PRNG determinism, ray-wall and ray-smoke occlusion, sniper locks broken by smoke, shield deflection and flash cracks, jammer drain and cancel, tactical bonuses, combo tiers and piercing, the 60 s win condition and early loss, the Next-Rank Pace ladder, callout capping and stacking, score card layout (every text run inside the 1200×630 frame, no overlaps, all data present), leaderboard sorting and partitions, autopilot decisions, and a CSS hygiene check (palette tokens present, no radius above 2 px, no glow, no blur).
-- **Browser QA:** a headless Chrome session (`--mute-audio`) driven over the DevTools Protocol clicks the drop-in prompt, checks that the timer counts down from 60.0 s and the audio context unlocks only after the gesture, plays a full match with real WASD, left-click railshots, `Q` and `E`, then saves a tag and exports the score card. The run logged 0 console errors and 0 uncaught exceptions, and the export produced a valid 1200×630 PNG blob.
+- `telemetry.ts`: the engine samples relay integrity, combo, peak multiplier and tactical events at 1 Hz; one pure projection function feeds both the Match Report SVG and the PNG card.
+- `gamepad.ts`: pure Gamepad API mapping (0.18 radial deadzone with rescale, analog trigger threshold, edge-triggered abilities, aim fallback from right stick to left stick to nearest visible hostile). The App polls `navigator.getGamepads()` once per frame and turns it into the same `InputFrame` the keyboard produces, so the engine stays deterministic.
+- **JetBrains workflow:** shared run configurations (**Dev Server**, **Run Tests**, **Build Pages**) in `.idea/runConfigurations/` and agent rules in `.junie/guidelines.md`. See `docs_dev/JETBRAINS_AI_WORKFLOW.md`.
+- **65 Vitest tests** cover gamepad deadzone, button mapping, edge detection and aim fallback; the 1 Hz telemetry trace (61 samples on a full run, deterministic, event ticks reconciled with match stats, early-loss close-out); sparkline bounds; `?event=` sanitization; the score card telemetry strip; PRNG determinism, ray-wall and ray-smoke occlusion, sniper locks broken by smoke, shield deflection and flash cracks, jammer drain and cancel, tactical bonuses, combo tiers and piercing, the 60 s win condition and early loss, the Next-Rank Pace ladder, callout capping and stacking, score card layout (every text run inside the 1200×630 frame, no overlaps, all data present), leaderboard sorting and partitions, autopilot decisions, and a CSS hygiene check (palette tokens present, no radius above 2 px, no glow, no blur).
+- **v2.1 browser QA:** headless Chrome at 1280×800 (`--mute-audio`) with a scripted standard-mapping gamepad: `Start` dropped in, the left stick moved the drone, `RT` fired, `LB` and `RB` triggered smoke and flash, the `PAD` indicator appeared and disappeared with zero dock shift, no element left the viewport on the attract, gameplay or Match Report screens, and EXPORT CARD PNG produced a valid 1200×630 PNG.
+- **Browser QA (v1.1):** a headless Chrome session (`--mute-audio`) driven over the DevTools Protocol clicks the drop-in prompt, checks that the timer counts down from 60.0 s and the audio context unlocks only after the gesture, plays a full match with real WASD, left-click railshots, `Q` and `E`, then saves a tag and exports the score card. The run logged 0 console errors and 0 uncaught exceptions, and the export produced a valid 1200×630 PNG blob.
 
 ## Challenges we ran into
 
@@ -69,7 +76,6 @@ Booth games are designed for the spectators as much as for the player. Telegraph
 
 - A cabinet-to-cabinet Daily Seed board over a local network
 - Ghost replays of the top run, using the existing determinism (store inputs, replay through the same engine)
-- Gamepad support for arcade sticks
 - QR code on the score card that links to the booth's social page
 
 ## Originality statement

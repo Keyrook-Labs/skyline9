@@ -10,7 +10,7 @@ All names, units, shapes and sounds are original. The project uses no third-part
 
 ![Live gameplay at 1280×800: piercing railshot, Smoke Veil, a confused sniper's search beam, a LOCK BROKEN +250 callout and the ACT II tick strip](docs_dev/screenshot-gameplay.png)
 
-![Match Report](docs_dev/screenshot-results.png)
+![Match Report with the 60-second Match Telemetry sparkline](docs_dev/screenshot-results.png)
 
 ## Run it
 
@@ -18,36 +18,41 @@ All names, units, shapes and sounds are original. The project uses no third-part
 npm install
 npm run dev          # http://localhost:5173
 npm run typecheck    # tsc --strict, no emit
-npm test             # Vitest: 50 headless engine / arena / leaderboard / score card / CSS tests
+npm test             # Vitest: 65 headless engine / gamepad / telemetry / leaderboard / score card / CSS tests
 npm run build        # typecheck + production bundle in dist/
 npm run build:pages  # static GitHub Pages bundle in docs/ (+ docs/.nojekyll)
 ```
 
 The `docs/` bundle uses relative paths (`--base=./`), so it works from GitHub Pages, from a USB stick, or from any static file server on the booth PC.
 
-Three URL hooks help with screenshots, demos and QA:
+URL hooks for booth setup, screenshots, demos and QA:
 
 | URL | Effect |
 | --- | --- |
+| `?event=GDC+2027` | Sets the booth event label shown in the attract subtitle and on the exported score card (header and footer). Upper-cased, limited to letters, digits, space and `' . - # / + & :`, cut to 24 characters. Defaults to `SKY’S THE LIMIT 2026`. |
 | `?warm=30` | Fast-forwards the attract-mode demo bot by 30 simulated seconds before the first frame. |
 | `?preview=results` | Plays a full Daily Seed match with the bot and opens the Match Report card. |
 | `?qa` | Exposes a read-only `window.__SKYLINE9_QA__()` state probe (screen, timer, player, hostiles, stats, audio state) for headless browser QA. It never writes to the simulation. |
 
 ## Controls
 
-| Action | Mouse + keyboard | One-hand / touch |
-| --- | --- | --- |
-| Move | `WASD` / arrow keys | `G` toggles **Glide**: the drone flies toward the cursor and holds a 120 px standoff |
-| Precision Railshot | Left click / `Space` (hold to auto-fire) | Tap / click |
-| Carbon Smoke Veil (8 s cooldown) | Right click / `Q` (lands at the cursor, max 320 px throw) | Tap the **SMOKE VEIL** dock slot |
-| Arc Flash Pulse (10 s cooldown) | `Shift` / `E` (55° cone, 340 px) | Tap the **ARC FLASH** dock slot |
-| Daily Seed / Open Play | `N` or the mode buttons on the attract screen | Mode buttons |
+| Action | Mouse + keyboard | Gamepad (Xbox / DualSense) | One-hand / touch |
+| --- | --- | --- | --- |
+| Move | `WASD` / arrow keys | Left stick (0.18 radial deadzone) | `G` toggles **Glide**: the drone flies toward the cursor and holds a 120 px standoff |
+| Aim | Mouse cursor | Right stick; if untouched, the left stick direction, then the nearest visible hostile | Cursor / finger |
+| Precision Railshot | Left click / `Space` (hold to auto-fire) | `RT` or `A` (hold to auto-fire) | Tap / click |
+| Carbon Smoke Veil (8 s cooldown) | Right click / `Q` (lands at the cursor, max 320 px throw) | `LB` or `X` (lands at the reticle) | Tap the **SMOKE VEIL** dock slot |
+| Arc Flash Pulse (10 s cooldown) | `Shift` / `E` (55° cone, 340 px) | `RB` or `Y` | Tap the **ARC FLASH** dock slot |
+| Drop in / Play again | `Space` / click | `Start` or `A` | Tap |
+| Daily Seed / Open Play | `N` or the mode buttons on the attract screen | — | Mode buttons |
 | SFX on/off | `M` | Dock toggle |
 | Booth Kiosk Mode | `K` | Dock toggle |
 | Fullscreen | `F` | Dock toggle |
 | Quit to attract | `Esc` | — |
 
-On the Match Report screen, type a 3-character tag, press `Enter` to save it, and press `Space` to play again.
+On the Match Report screen, type a 3-character tag, press `Enter` to save it, and press `Space` (or `Start` / `A` on a pad) to play again.
+
+**Gamepad.** Plug in any controller that the browser reports with the standard mapping. Browsers only expose a pad after its first button press; from then on a `PAD` indicator lights up next to `KEYS` in the dock. Its slot is reserved even when no pad is connected, so the dock never shifts. The stick owns the aim reticle until the mouse moves again, so a mixed booth setup (pad for the player, mouse for staff) works without a toggle. Gamepad input also counts as activity for the Kiosk idle timer. The mapping is pure code in `src/game/gamepad.ts` and is unit-tested with plain objects.
 
 ## Gameplay
 
@@ -90,7 +95,11 @@ Act changes show as a thin tick strip along the top edge of the arena (`ACT II �
 
 Press `K` to turn on Kiosk Mode. It hides the dev footer, and after 20 s without input on the Match Report (or mid-match, if the player walks away) it returns to attract mode. In attract mode the deterministic demo bot plays live behind the title, so the screen is never static. Press `F` for fullscreen. Audio only starts after the first click or key press, and the demo bot is always silent.
 
-The Match Report shows score, rank, relays held, sniper locks broken with smoke, breachers cracked with flash, jams cut, peak combo, accuracy and time. It also offers **EXPORT CARD PNG**, which renders a 1200×630 broadcast stat card on an offscreen canvas (Daily Seed, date, rank badge, pilot tag, final score and eight tactical stats) and downloads `skyline9-scorecard.png` through a `blob:` URL. Text that would overflow its column steps down in size, and a unit test checks that every text run stays inside the card frame without overlaps, even with worst-case values. Players can post it, and the booth can print it or put it behind a QR code.
+The Match Report shows score, rank, relays held, sniper locks broken with smoke, breachers cracked with flash, jams cut, peak combo, accuracy and time.
+
+Under the stats sits the **60-second Match Telemetry** sparkline. The engine records one sample per second (`t`, weakest and mean relay integrity, combo, peak multiplier that second, and the tactical events that happened that second), from `t = 0` to `t = 60`, or to the exact breach time on an early loss. The sparkline plots mean relay integrity in cyan (weakest relay as a faint cyan line), the stepped combo multiplier in amber, act boundaries at 20 s and 45 s, and small ticks in a reserved top band for Smoke Lock Breaks (mint), Flash Cracks (white), Jam Cuts (blue) and Breaches (full-height crimson). The trace is pure engine data, so the same seed and inputs give the same chart, and a test checks that the tick counts match the match stats exactly.
+
+The report also offers **EXPORT CARD PNG**, which renders a 1200×630 broadcast stat card on an offscreen canvas (booth event label, Daily Seed, date, rank badge, pilot tag, final score, eight tactical stats and the same telemetry strip) and downloads `skyline9-scorecard.png` through a `blob:` URL. Text that would overflow its column steps down in size, and a unit test checks that every text run stays inside the card frame without overlaps, even with worst-case values. Players can post it, and the booth can print it or put it behind a QR code.
 
 ## Architecture
 
@@ -100,12 +109,14 @@ src/
     prng.ts         Mulberry32, FNV-1a, Daily Seed generator
     types.ts        Readonly config + plain-data state + GameEvent union
     arena.ts        Walls, relays, perches; Liang-Barsky ray/rect, ray/circle smoke occlusion, nav
-    engine.ts       Headless fixed-timestep (1/60 s) simulation + attract-mode autopilot
+    engine.ts       Headless fixed-timestep (1/60 s) simulation, 1 Hz telemetry trace, attract-mode autopilot
+    telemetry.ts    Pure sparkline projection shared by the Match Report SVG and the PNG card
+    gamepad.ts      Pure Gamepad API mapping: radial deadzone, buttons, edge detection, aim fallback
     renderer.ts     DPR-scaled Canvas 2D: cached blueprint layer, telegraphs, particles, shake, minimap
     audio.ts        WebAudio synth (gesture-gated, mutable): railshot, smoke hiss, flash sweep, lock hum, combo chimes, heartbeat
     scorecard.ts    Pure card model + offscreen-canvas PNG exporter
-    leaderboard.ts  localStorage Top-10 per seed partition + deterministic booth rivals
-    engine.test.ts  50 Vitest tests
+    leaderboard.ts  localStorage Top-10 per seed partition, deterministic booth rivals, ?event= sanitizer
+    engine.test.ts  65 Vitest tests
   App.tsx           44 px telemetry bar, canvas stage, attract overlay, Match Report, 36 px ability dock
   styles.css        Cabinet chrome (palette tokens, hairlines, square corners)
 ```
@@ -121,6 +132,8 @@ Runtime dependencies: `react`, `react-dom`, `lucide-react` (four 14 px dock icon
 - [`docs_dev/METHODOLOGY.md`](docs_dev/METHODOLOGY.md): design rationale, determinism, occlusion math, game feel
 - [`docs_dev/DEMO_SCRIPT.md`](docs_dev/DEMO_SCRIPT.md): beat sheet for a demo video under 3 minutes
 - [`docs_dev/DEVPOST_SUBMISSION.md`](docs_dev/DEVPOST_SUBMISSION.md): ready-to-paste Devpost fields
+- [`docs_dev/JETBRAINS_AI_WORKFLOW.md`](docs_dev/JETBRAINS_AI_WORKFLOW.md): JetBrains run configurations, Junie guidelines, and space for the entrant's own IDE notes
+- `.idea/runConfigurations/` (**Dev Server**, **Run Tests**, **Build Pages**) and `.junie/guidelines.md`: open the folder in WebStorm or IntelliJ IDEA and run them from the Run widget
 
 ## License
 

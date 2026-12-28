@@ -145,6 +145,24 @@ export interface Stats {
   multiKills: number;
 }
 
+/** Tactical moments marked on the 60-second Match Telemetry sparkline. */
+export type TelemetryEvent = 'lockBreak' | 'shieldCrack' | 'jamCut' | 'breach';
+
+/** One 1 Hz telemetry sample. `t` is whole seconds (the final sample of an early loss may be fractional). */
+export interface TelemetrySample {
+  t: number;
+  /** Lowest live-or-breached relay integrity, 0..100. */
+  minRelay: number;
+  /** Mean integrity across all three relays, 0..100. */
+  avgRelay: number;
+  /** Combo count at the sample instant. */
+  combo: number;
+  /** Peak combo multiplier (1..4) reached during the second that ends at `t`. */
+  mult: number;
+  /** Tactical events that happened during the second that ends at `t`. */
+  events: TelemetryEvent[];
+}
+
 export interface MatchResult {
   score: number;
   baseScore: number;
@@ -160,6 +178,8 @@ export interface MatchResult {
   stats: Stats;
   seedLabel: string;
   mode: RunMode;
+  /** 1 Hz Match Telemetry trace: samples[0] at t=0 through samples[60] at t=60 on a full run. */
+  timeline: TelemetrySample[];
 }
 
 export type GameEvent =
@@ -216,4 +236,9 @@ export interface GameState {
   stats: Stats;
   events: GameEvent[];
   result: MatchResult | null;
+  /** 1 Hz telemetry trace recorded during the run. */
+  telemetry: TelemetrySample[];
+  /** Tactical events and peak multiplier accumulated since the last telemetry sample. */
+  telemetryPending: TelemetryEvent[];
+  telemetryPeakMult: number;
 }

@@ -472,6 +472,33 @@ kbd {
   color: var(--carbon);
 }
 .actions button.primary kbd { color: var(--carbon); border-color: rgba(10, 13, 18, 0.45); }
+/* 60-second Match Telemetry sparkline */
+.card-t { padding: 12px 20px 10px; border-top: 1px solid var(--line); font-family: var(--mono); }
+.tl-h { display: flex; align-items: center; gap: 18px; height: 14px; margin-bottom: 6px; font-size: 9px; line-height: 14px; letter-spacing: 0.14em; color: var(--dim); white-space: nowrap; }
+.tl-title { margin-right: auto; font-size: 10px; font-weight: 600; letter-spacing: 0.16em; color: var(--chalk); }
+.tl-key { display: flex; align-items: center; gap: 6px; }
+.tl-key b { font-weight: 700; color: var(--chalk); font-variant-numeric: tabular-nums; }
+.tl-key::before { content: ''; display: block; width: 10px; height: 2px; background: currentColor; }
+.tl-key.k-relay::before { background: var(--blue); }
+.tl-key.k-mult::before { background: var(--amber); }
+.tl-key.tick-lockBreak::before { width: 2px; height: 6px; background: var(--mint); }
+.tl-key.tick-shieldCrack::before { width: 2px; height: 6px; background: var(--chalk); }
+.tl-key.tick-jamCut::before { width: 2px; height: 6px; background: var(--blue); }
+.tl-key.tick-breach::before { width: 1px; height: 10px; background: var(--crimson); }
+.tl { display: block; shape-rendering: geometricPrecision; }
+.tl-frame { fill: rgba(0, 0, 0, 0.35); stroke: var(--line); stroke-width: 1; }
+.tl-act { stroke: rgba(242, 244, 248, 0.08); stroke-width: 1; }
+.tl-min { fill: none; stroke: rgba(0, 174, 239, 0.35); stroke-width: 1; }
+.tl-relay { fill: none; stroke: var(--blue); stroke-width: 2; stroke-linejoin: round; }
+.tl-mult { fill: none; stroke: var(--amber); stroke-width: 2; stroke-linejoin: miter; }
+.tl-tick { shape-rendering: crispEdges; }
+.tl-tick.tick-lockBreak { fill: var(--mint); }
+.tl-tick.tick-shieldCrack { fill: var(--chalk); }
+.tl-tick.tick-jamCut { fill: var(--blue); }
+.tl-tick.tick-breach { fill: var(--crimson); }
+.tl-axis { position: relative; height: 12px; margin-top: 4px; font-size: 8px; letter-spacing: 0.14em; color: var(--faint); }
+.tl-axis span { position: absolute; top: 0; white-space: nowrap; }
+
 .idle { padding: 8px 20px; border-top: 1px solid var(--line); font-family: var(--mono); font-size: 10px; letter-spacing: 0.16em; color: var(--amber); }
 
 /* ------------------------------------------------------------- dock */
@@ -526,7 +553,7 @@ kbd {
 
 .od { display: flex; align-items: center; gap: 8px; padding: 0 10px; border-right: 1px solid var(--line); }
 .od .k { font-size: 9px; letter-spacing: 0.16em; color: var(--faint); }
-.od .meter { display: block; width: 56px; height: 6px; padding: 1px; background: rgba(0, 0, 0, 0.55); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
+.od .meter { display: block; width: 48px; height: 6px; padding: 1px; background: rgba(0, 0, 0, 0.55); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
 .od .meter i { display: block; height: 100%; background: linear-gradient(180deg, #ffd27a 0%, var(--amber) 50%, #b7780f 100%); }
 .od.on .k { color: var(--amber); }
 
@@ -534,6 +561,9 @@ kbd {
 .tog { display: flex; white-space: nowrap; align-items: center; gap: 6px; padding: 0 8px; border-left: 1px solid var(--line); font-size: 10px; font-weight: 600; letter-spacing: 0.1em; color: var(--dim); }
 .tog:hover { color: var(--chalk); }
 .tog.on { color: var(--mint); }
+/* gamepad indicator: the slot is always reserved, so connecting a pad never shifts the dock */
+.padind { display: flex; flex-shrink: 0; align-items: center; gap: 5px; width: 54px; padding: 0 8px; border-left: 1px solid var(--line); font-size: 10px; font-weight: 600; letter-spacing: 0.1em; color: var(--mint); white-space: nowrap; visibility: hidden; }
+.padind.on { visibility: visible; }
 .led { width: 6px; height: 6px; background: var(--faint); }
 .led.on { background: var(--mint); }
 .dev { display: flex; align-items: center; min-width: 0; overflow: hidden; flex-shrink: 1; padding: 0 12px; border-left: 1px solid var(--line); font-size: 9px; letter-spacing: 0.1em; color: var(--faint); white-space: nowrap; }

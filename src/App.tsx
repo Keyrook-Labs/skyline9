@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as RPointerEvent, ReactNode } from 'react';
-import { Hand, Keyboard, Maximize, Volume2, VolumeX } from 'lucide-react';
+import { Gamepad2, Hand, Keyboard, Maximize, Volume2, VolumeX } from 'lucide-react';
+import { wallsClear } from './game/arena';
 import { ArcadeAudio } from './game/audio';
 import {
   ACT_NAMES,
@@ -20,13 +21,16 @@ import {
   browserStore,
   loadBoard,
   projectedPosition,
+  sanitizeEventLabel,
   saveEntry,
   type BoardEntry,
 } from './game/leaderboard';
+import { padAimPoint, padStep, pickPad, releasedButtons, type PadButtons, type PadFrame } from './game/gamepad';
+import { TICK_BAND, TICK_KINDS, eventTotals, sparkline, tickLaneY, toPath } from './game/telemetry';
 import { dailySeed, freshSeed, openSeedLabel } from './game/prng';
 import { Renderer } from './game/renderer';
 import { buildCardModel, downloadScorecard, formatScore, rankTone } from './game/scorecard';
-import type { GameEvent, GameState, InputFrame, MatchResult, Vec } from './game/types';
+import type { GameEvent, GameState, InputFrame, MatchResult, TelemetryEvent, TelemetrySample, Vec } from './game/types';
 
 type Screen = 'attract' | 'playing' | 'results';
 type PlayMode = 'daily' | 'open';
@@ -73,6 +77,22 @@ function snapshot(s: GameState): Hud {
 /** Dev/screenshot hooks: ?warm=12 fast-forwards the attract demo, ?preview=results shows a bot-played report. */
 const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
 const warmSeconds = Math.min(55, Math.max(0, Number(params.get('warm')) || 0));
+/** Booth event label: `?event=GDC+2027` → `GDC 2027` (sanitized, 24 chars max). */
+const eventLabel = sanitizeEventLabel(params.get('event'));
+
+const idlePad = (): PadFrame => ({
+  move: { x: 0, y: 0 },
+  aim: { x: 0, y: 0 },
+  buttons: releasedButtons(),
+  pressed: releasedButtons(),
+  active: false,
+});
+
+function pollPad(prev: PadButtons): { frame: PadFrame; connected: boolean } {
+  const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : null;
+  const pad = pickPad(pads);
+  return { frame: padStep(prev, pad), connected: pad !== null };
+}
 
 function warm(s: GameState, seconds: number): GameState {
   const frames = Math.round(seconds / DT);
@@ -155,6 +175,58 @@ function Glyph({ kind }: { kind: 'rusher' | 'sniper' | 'jammer' | 'breacher' | '
   );
 }
 
+const TL_W = 1018;
+const TL_H = 60;
+const TICK_LABEL: Record<TelemetryEvent, string> = {
+  lockBreak: 'SMOKE LOCK BREAK',
+  shieldCrack: 'FLASH CRACK',
+  jamCut: 'JAM CUT',
+  breach: 'BREACH',
+};
+const TICK_LANE: Record<TelemetryEvent, number> = { lockBreak: 0, shieldCrack: 1, jamCut: 2, breach: -1 };
+
+/** 60-second Match Telemetry sparkline: relay integrity (cyan), combo multiplier (amber), event ticks. */
+function Telemetry({ timeline }: { timeline: TelemetrySample[] }) {
+  const sp = sparkline(timeline, TL_W, TL_H, 60, 3, TICK_BAND);
+  const totals = eventTotals(timeline);
+  return (
+    <div className="card-t">
+      <div className="tl-h">
+        <span className="tl-title">60S MATCH TELEMETRY</span>
+        <span className="tl-key k-relay">RELAY INTEGRITY</span>
+        <span className="tl-key k-mult">COMBO ×</span>
+        {TICK_KINDS.map((k) => (
+          <span key={k} className={`tl-key tick-${k}`}>
+            {TICK_LABEL[k]} <b>{totals[k]}</b>
+          </span>
+        ))}
+      </div>
+      <svg className="tl" viewBox={`0 0 ${TL_W} ${TL_H}`} width={TL_W} height={TL_H} aria-label="Match telemetry over 60 seconds">
+        <rect x="0.5" y="0.5" width={TL_W - 1} height={TL_H - 1} className="tl-frame" />
+        {sp.acts.map((x) => (
+          <line key={x} x1={Math.round(x) + 0.5} x2={Math.round(x) + 0.5} y1="1" y2={TL_H - 1} className="tl-act" />
+        ))}
+        {sp.ticks.map((t, i) =>
+          TICK_LANE[t.kind] < 0 ? (
+            <rect key={i} x={Math.round(t.x)} y="1" width="1" height={TL_H - 2} className={`tl-tick tick-${t.kind}`} />
+          ) : (
+            <rect key={i} x={Math.round(t.x) - 1} y={tickLaneY(TICK_LANE[t.kind])} width="2" height="3" className={`tl-tick tick-${t.kind}`} />
+          ),
+        )}
+        <path d={toPath(sp.minRelay)} className="tl-min" />
+        <path d={toPath(sp.relay)} className="tl-relay" />
+        <path d={toPath(sp.mult)} className="tl-mult" />
+      </svg>
+      <div className="tl-axis">
+        <span style={{ left: 0 }}>0S</span>
+        <span style={{ left: `${(20 / 60) * 100}%` }}>20S · ACT II</span>
+        <span style={{ left: `${(45 / 60) * 100}%` }}>45S · ACT III</span>
+        <span style={{ right: 0 }}>60S</span>
+      </div>
+    </div>
+  );
+}
+
 function Board({ entries, highlight, title }: { entries: BoardEntry[]; highlight?: number; title: ReactNode }) {
   return (
     <div className="board">
@@ -201,6 +273,9 @@ export default function App() {
   const savedRef = useRef<number | null>(null);
   const [board, setBoard] = useState<BoardEntry[]>(() => loadBoard(store, daily.label, 5));
   const [idleLeft, setIdleLeft] = useState(20);
+  const [padOn, setPadOnState] = useState(false);
+  const padOnRef = useRef(false);
+  const padRef = useRef<PadFrame>(idlePad());
   const lastActivity = useRef(performance.now());
   const resultsAt = useRef(0);
 
@@ -212,6 +287,10 @@ export default function App() {
     smokeQueued: false,
     flashQueued: false,
     lastMove: { x: 0, y: -1 } as Vec,
+    /** Last device that steered the aim: a pad owns the reticle until the mouse moves again. */
+    lastDevice: 'mouse' as 'mouse' | 'pad',
+    padDir: { x: 0, y: -1 } as Vec,
+    padPoint: { x: 640, y: 300 } as Vec,
   });
 
   const partition = mode === 'daily' ? daily.label : OPEN_PARTITION;
@@ -291,7 +370,7 @@ export default function App() {
   const exportCard = useCallback(() => {
     const r = gameRef.current.result;
     if (!r) return;
-    downloadScorecard(buildCardModel(r, tagRef.current)).catch((err: unknown) => {
+    downloadScorecard(buildCardModel(r, tagRef.current, eventLabel)).catch((err: unknown) => {
       console.warn('[skyline9] score card export failed', err);
     });
   }, []);
@@ -356,21 +435,35 @@ export default function App() {
     const readInput = (s: GameState): InputFrame => {
       const inp = input.current;
       const k = inp.keys;
-      const mx = (k.has('d') || k.has('ArrowRight') ? 1 : 0) - (k.has('a') || k.has('ArrowLeft') ? 1 : 0);
-      const my = (k.has('s') || k.has('ArrowDown') ? 1 : 0) - (k.has('w') || k.has('ArrowUp') ? 1 : 0);
+      const pad = padRef.current;
+      let mx = (k.has('d') || k.has('ArrowRight') ? 1 : 0) - (k.has('a') || k.has('ArrowLeft') ? 1 : 0);
+      let my = (k.has('s') || k.has('ArrowDown') ? 1 : 0) - (k.has('w') || k.has('ArrowUp') ? 1 : 0);
       if (mx || my) inp.lastMove = { x: mx, y: my };
-      const aim = inp.cursorOn
-        ? inp.mouse
-        : { x: s.player.pos.x + inp.lastMove.x * 120, y: s.player.pos.y + inp.lastMove.y * 120 };
+      else if (pad.move.x || pad.move.y) {
+        mx = pad.move.x;
+        my = pad.move.y;
+      }
+      const usePad = inp.lastDevice === 'pad';
+      let aim: Vec;
+      if (usePad) {
+        const targets = s.enemies.filter((e) => wallsClear(s.player.pos, e.pos)).map((e) => e.pos);
+        const r = padAimPoint(s.player.pos, pad, inp.padDir, targets);
+        inp.padDir = r.dir;
+        inp.padPoint = r.point;
+        aim = r.point;
+      } else
+        aim = inp.cursorOn
+          ? inp.mouse
+          : { x: s.player.pos.x + inp.lastMove.x * 120, y: s.player.pos.y + inp.lastMove.y * 120 };
       const frame: InputFrame = {
         moveX: mx,
         moveY: my,
         aimX: aim.x,
         aimY: aim.y,
-        fire: k.has(' ') || inp.fireMouse,
+        fire: k.has(' ') || inp.fireMouse || pad.buttons.fire,
         smoke: inp.smokeQueued,
         flash: inp.flashQueued,
-        glide: glideRef.current && inp.cursorOn,
+        glide: glideRef.current && inp.cursorOn && !usePad,
       };
       inp.smokeQueued = false;
       inp.flashQueued = false;
@@ -385,6 +478,29 @@ export default function App() {
       const frameDt = Math.min(0.1, (now - last) / 1000);
       last = now;
       acc += frameDt;
+
+      // Gamepad: poll once per animation frame, queue edge-triggered abilities and menu confirms.
+      const polled = pollPad(padRef.current.buttons);
+      const pf = polled.frame;
+      padRef.current = pf;
+      if (polled.connected !== padOnRef.current) {
+        padOnRef.current = polled.connected;
+        setPadOnState(polled.connected);
+      }
+      if (pf.active) {
+        lastActivity.current = now;
+        input.current.lastDevice = 'pad';
+      }
+      const preScr = screenRef.current;
+      if (preScr === 'playing') {
+        if (pf.pressed.smoke) input.current.smokeQueued = true;
+        if (pf.pressed.flash) input.current.flashQueued = true;
+      } else if (pf.pressed.confirm && (preScr === 'attract' || now - resultsAt.current > 900)) {
+        startMatch();
+        input.current.lastDevice = 'pad';
+        // A doubles as fire: don't let the press that dropped in also loose a railshot
+        padRef.current = { ...pf, buttons: { ...pf.buttons, fire: false } };
+      }
       const scr = screenRef.current;
       const events: GameEvent[] = [];
       let steps = 0;
@@ -424,7 +540,12 @@ export default function App() {
       }
       renderer.draw(gameRef.current, {
         attract: scr === 'attract',
-        cursor: input.current.cursorOn ? input.current.mouse : null,
+        cursor:
+          input.current.lastDevice === 'pad' && padOnRef.current
+            ? input.current.padPoint
+            : input.current.cursorOn
+              ? input.current.mouse
+              : null,
         frameDt,
       });
       frames += 1;
@@ -442,7 +563,7 @@ export default function App() {
       ro.disconnect();
       rendererRef.current = null;
     };
-  }, [daily, store, goAttract, setScreen]);
+  }, [daily, store, goAttract, setScreen, startMatch]);
 
   // ---------------------------------------------------------------- keyboard
   useEffect(() => {
@@ -505,6 +626,7 @@ export default function App() {
     if (!r) return;
     input.current.mouse = r.toWorld(e.clientX, e.clientY);
     input.current.cursorOn = true;
+    input.current.lastDevice = 'mouse';
     lastActivity.current = performance.now();
   };
   const onPointerDown = (e: RPointerEvent) => {
@@ -620,7 +742,7 @@ export default function App() {
               <i /> DEMO BOT // LIVE FEED
             </div>
             <section className="title">
-              <div className="eyebrow">CLOUD9 BOOTH ARCADE · SKY&apos;S THE LIMIT 2026</div>
+              <div className="eyebrow">CLOUD9 BOOTH ARCADE · {eventLabel}</div>
               <h1>SKYLINE 9</h1>
               <h2>
                 <span>//</span> RELAY OVERRIDE
@@ -629,7 +751,7 @@ export default function App() {
                 Hold three Sky-Relay beacons for <b>60.0 seconds</b>. Smoke the sniper locks. Flash the shields. Chain the combo.
               </p>
               <div className="cta">
-                <span className="blink">▶</span> PRESS SPACE OR CLICK TO DROP IN
+                <span className="blink">▶</span> {padOn ? 'PRESS START OR A TO DROP IN' : 'PRESS SPACE OR CLICK TO DROP IN'}
               </div>
               <div className="modes" onPointerDown={(e) => e.stopPropagation()}>
                 <button className={mode === 'daily' ? 'sel' : ''} onClick={() => setMode('daily')}>
@@ -653,6 +775,8 @@ export default function App() {
                 <dd>RIGHT CLICK / Q · breaks sniper locks</dd>
                 <dt>ARC FLASH</dt>
                 <dd>SHIFT / E · stuns, cracks shields</dd>
+                <dt>GAMEPAD</dt>
+                <dd>STICKS MOVE / AIM · RT/A · LB/X · RB/Y</dd>
               </dl>
             </section>
             <aside className="side" onPointerDown={(e) => e.stopPropagation()}>
@@ -751,6 +875,7 @@ export default function App() {
                   />
                 </div>
               </div>
+              <Telemetry timeline={result.timeline} />
               <div className="card-f">
                 <div className="tagentry">
                   <span className="k">PILOT TAG</span>
@@ -810,6 +935,10 @@ export default function App() {
           </span>
         </div>
         <div className="spacer" />
+        <span className={`padind ${padOn ? 'on' : ''}`} title="Gamepad connected" aria-hidden={!padOn}>
+          <Gamepad2 size={14} />
+          <span>PAD</span>
+        </span>
         <button className="tog" onClick={() => setGlide(!glide)} title="Input mode (G)">
           {glide ? <Hand size={14} /> : <Keyboard size={14} />}
           <span>{glide ? 'GLIDE' : 'KEYS'}</span>
@@ -829,7 +958,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v2.0 · 60HZ</div>
+        <div className="dev">v2.1</div>
       </footer>
     </div>
   );

@@ -39,12 +39,14 @@ import type {
   Enemy,
   EnemyKind,
   GameConfig,
+  GameEvent,
   GameState,
   InputFrame,
   MatchResult,
   Rank,
   SpawnEvent,
   Stats,
+  TelemetryEvent,
   Vec,
 } from './types';
 
@@ -280,6 +282,9 @@ export function createGame(config: GameConfig, opts: CreateOptions = {}): GameSt
     stats: emptyStats(),
     events: [],
     result: null,
+    telemetry: [{ t: 0, minRelay: 100, avgRelay: 100, combo: 0, mult: 1, events: [] }],
+    telemetryPending: [],
+    telemetryPeakMult: 1,
   };
 }
 
@@ -390,6 +395,7 @@ function registerKill(s: GameState, e: Enemy): number {
   s.stats.kills += 1;
   s.stats.killsByKind[e.kind] += 1;
   if (s.combo > s.stats.peakCombo) s.stats.peakCombo = s.combo;
+  if (s.multiplier > s.telemetryPeakMult) s.telemetryPeakMult = s.multiplier;
   s.events.push({ type: 'kill', pos: { ...e.pos }, kind: e.kind, points, combo: s.combo, multiplier: s.multiplier });
   if (s.multiplier > prevMult) s.events.push({ type: 'comboTier', multiplier: s.multiplier });
   return points;
@@ -832,12 +838,58 @@ export function step(s: GameState, input: InputFrame): void {
     if (s.comboTimer <= 0) breakCombo(s);
   }
 
+  recordTelemetry(s);
+
   if (s.relays.every((r) => r.breached)) finish(s, false);
   else if (s.t >= s.config.duration - 1e-9) finish(s, true);
 }
 
+// --------------------------------------------------------------- telemetry
+
+/** Engine events that become tick marks on the Match Telemetry sparkline. */
+const TELEMETRY_EVENTS: Partial<Record<GameEvent['type'], TelemetryEvent>> = {
+  lockBroken: 'lockBreak',
+  crack: 'shieldCrack',
+  jamCancel: 'jamCut',
+  breach: 'breach',
+};
+
+function pushSample(s: GameState, t: number): void {
+  let min = 100;
+  let sum = 0;
+  for (const r of s.relays) {
+    min = Math.min(min, r.integrity);
+    sum += r.integrity;
+  }
+  const round1 = (v: number) => Math.round(v * 10) / 10;
+  s.telemetry.push({
+    t,
+    minRelay: round1(min),
+    avgRelay: round1(sum / s.relays.length),
+    combo: s.combo,
+    mult: Math.max(s.telemetryPeakMult, s.multiplier),
+    events: s.telemetryPending,
+  });
+  s.telemetryPending = [];
+  s.telemetryPeakMult = s.multiplier;
+}
+
+/** 1 Hz trace: collects this tick's tactical events and samples on every whole second. */
+function recordTelemetry(s: GameState): void {
+  for (const ev of s.events) {
+    const kind = TELEMETRY_EVENTS[ev.type];
+    if (kind) s.telemetryPending.push(kind);
+  }
+  if (s.multiplier > s.telemetryPeakMult) s.telemetryPeakMult = s.multiplier;
+  const next = s.telemetry.length;
+  if (next <= Math.ceil(s.config.duration) && s.t >= next - 1e-6) pushSample(s, next);
+}
+
 function finish(s: GameState, survived: boolean): void {
   s.phase = 'over';
+  // an early overrun ends mid-second: close the trace at the exact time of the last breach
+  const last = s.telemetry[s.telemetry.length - 1];
+  if (s.telemetryPending.length || (!survived && last.t < s.t - 1e-6)) pushSample(s, Math.round(s.t * 100) / 100);
   const totalIntegrity = s.relays.reduce((a, r) => a + r.integrity, 0);
   const integrityBonus = survived ? Math.round(totalIntegrity * TUNING.integrityBonusPerPoint) : 0;
   const perfectHold = survived && s.stats.breaches === 0;
@@ -859,6 +911,7 @@ function finish(s: GameState, survived: boolean): void {
     stats: { ...s.stats, killsByKind: { ...s.stats.killsByKind } },
     seedLabel: s.config.seedLabel,
     mode: s.config.mode,
+    timeline: s.telemetry.map((x) => ({ ...x, events: [...x.events] })),
   };
   s.result = result;
   s.events.push({ type: 'end', survived });

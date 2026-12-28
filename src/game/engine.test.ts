@@ -29,11 +29,26 @@ import {
   step,
 } from './engine';
 import {
+  PAD_AIM_REACH,
+  PAD_BUTTON,
+  PAD_DEADZONE,
+  padAimPoint,
+  padStep,
+  pickPad,
+  radialDeadzone,
+  readPad,
+  releasedButtons,
+  type PadLike,
+} from './gamepad';
+import {
   BOARD_SIZE,
+  DEFAULT_EVENT_LABEL,
+  EVENT_LABEL_MAX,
   loadBoard,
   memoryStore,
   projectedPosition,
   rivalsFor,
+  sanitizeEventLabel,
   sanitizeTag,
   saveEntry,
   sortEntries,
@@ -41,8 +56,9 @@ import {
 } from './leaderboard';
 import { dailySeed, hashString, mulberry32 } from './prng';
 import { CALLOUT_CAP, CALLOUT_LIFE, pushCallout, type Callout } from './renderer';
-import { CARD_H, CARD_SAFE, CARD_W, buildCardModel, drawScorecard, type CardContext } from './scorecard';
-import type { MatchResult } from './types';
+import { CARD_H, CARD_SAFE, CARD_SPARK, CARD_W, buildCardModel, drawScorecard, type CardContext } from './scorecard';
+import { TICK_BAND, eventTotals, sparkline, tickLaneY, toPath } from './telemetry';
+import type { MatchResult, TelemetrySample } from './types';
 import type { GameState, InputFrame, Vec } from './types';
 
 const cfg = (seed = 1234) => makeConfig({ seed, seedLabel: 'TEST', mode: 'open' });
@@ -591,6 +607,15 @@ const worstCase = (): MatchResult => ({
   },
   seedLabel: 'D1231-FFFF',
   mode: 'daily',
+  // worst case for the sparkline: ×4 every second and all four tick kinds in every second
+  timeline: Array.from({ length: 61 }, (_, t): TelemetrySample => ({
+    t,
+    minRelay: t % 2 ? 0 : 100,
+    avgRelay: 100 - t,
+    combo: t * 3,
+    mult: t ? 4 : 1,
+    events: t ? ['lockBreak', 'shieldCrack', 'jamCut', 'breach'] : [],
+  })),
 });
 
 describe('booth score card PNG layout', () => {
@@ -686,5 +711,272 @@ describe('css anti-slop hygiene', () => {
     // live label swaps (RAILSHOT · PIERCE, LOCKED · SMOKE) sit in fixed-width boxes so the dock never drifts
     expect(css).toMatch(/\.slot-a\s*{[^}]*flex-shrink:\s*0/);
     for (const cls of ['w-rail', 'w-smoke', 'w-flash']) expect(css).toMatch(new RegExp(`\\.slot-a \\.an\\.${cls}\\s*{\\s*width:\\s*\\d+px`));
+  });
+});
+
+// ---------------------------------------------------------------- gamepad
+
+const pad = (axes: number[] = [0, 0, 0, 0], down: Partial<Record<number, number>> = {}, connected = true): PadLike => ({
+  connected,
+  axes,
+  buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: (down[i] ?? 0) >= 1, value: down[i] ?? 0 })),
+});
+
+describe('gamepad controller support', () => {
+  it('applies a 0.18 radial deadzone and rescales to a unit-capped magnitude', () => {
+    expect(PAD_DEADZONE).toBe(0.18);
+    expect(radialDeadzone(0.1, 0.1)).toEqual({ x: 0, y: 0 }); // |v| ≈ 0.141, inside
+    expect(radialDeadzone(0.18, 0)).toEqual({ x: 0, y: 0 });
+    const just = radialDeadzone(0.19, 0);
+    expect(just.x).toBeGreaterThan(0);
+    expect(just.x).toBeLessThan(0.02); // ramps from zero, no jump at the edge
+    expect(radialDeadzone(1, 0).x).toBeCloseTo(1, 9);
+    const diag = radialDeadzone(1, 1); // corner of a square-gate stick
+    expect(Math.hypot(diag.x, diag.y)).toBeCloseTo(1, 9);
+    expect(diag.x).toBeCloseTo(diag.y, 9);
+    const half = radialDeadzone(0, -0.59);
+    expect(half.x).toBeCloseTo(0, 9);
+    expect(half.y).toBeCloseTo(-0.5, 9);
+    expect(radialDeadzone(Number.NaN, 0.5).x).toBe(0);
+  });
+
+  it('maps sticks and buttons on the standard layout', () => {
+    const idle = readPad(pad());
+    expect(idle.move).toEqual({ x: 0, y: 0 });
+    expect(idle.buttons).toEqual({ fire: false, smoke: false, flash: false, confirm: false });
+    const sticks = readPad(pad([1, 0, 0, -1]));
+    expect(sticks.move.x).toBeCloseTo(1, 9);
+    expect(sticks.aim.y).toBeCloseTo(-1, 9);
+    expect(readPad(pad(undefined, { [PAD_BUTTON.RT]: 0.6 })).buttons.fire).toBe(true); // analog trigger pull
+    expect(readPad(pad(undefined, { [PAD_BUTTON.RT]: 0.2 })).buttons.fire).toBe(false); // resting trigger noise
+    expect(readPad(pad(undefined, { [PAD_BUTTON.A]: 1 })).buttons).toEqual({ fire: true, smoke: false, flash: false, confirm: true });
+    expect(readPad(pad(undefined, { [PAD_BUTTON.LB]: 1 })).buttons.smoke).toBe(true);
+    expect(readPad(pad(undefined, { [PAD_BUTTON.X]: 1 })).buttons.smoke).toBe(true);
+    expect(readPad(pad(undefined, { [PAD_BUTTON.RB]: 1 })).buttons.flash).toBe(true);
+    expect(readPad(pad(undefined, { [PAD_BUTTON.Y]: 1 })).buttons.flash).toBe(true);
+    expect(readPad(pad(undefined, { [PAD_BUTTON.START]: 1 })).buttons).toEqual({ fire: false, smoke: false, flash: false, confirm: true });
+    expect(readPad(pad(undefined, { [PAD_BUTTON.LT]: 1, [PAD_BUTTON.B]: 1 })).buttons.fire).toBe(false); // unmapped
+    expect(readPad(pad([1, 1, 1, 1], { 0: 1 }, false)).buttons.fire).toBe(false); // disconnected pad reads idle
+    expect(readPad(null).move).toEqual({ x: 0, y: 0 });
+    expect(readPad({ connected: true, axes: [], buttons: [] }).buttons.confirm).toBe(false); // short arrays
+  });
+
+  it('edge-triggers abilities and menu confirm; held fire stays held', () => {
+    const f1 = padStep(releasedButtons(), pad(undefined, { [PAD_BUTTON.LB]: 1, [PAD_BUTTON.RT]: 1 }));
+    expect(f1.pressed.smoke).toBe(true);
+    expect(f1.buttons.fire).toBe(true);
+    expect(f1.active).toBe(true);
+    const f2 = padStep(f1.buttons, pad(undefined, { [PAD_BUTTON.LB]: 1, [PAD_BUTTON.RT]: 1 }));
+    expect(f2.pressed.smoke).toBe(false); // holding LB never re-throws smoke
+    expect(f2.buttons.fire).toBe(true);
+    const f3 = padStep(f2.buttons, pad());
+    expect(f3.active).toBe(false);
+    expect(padStep(f3.buttons, pad(undefined, { [PAD_BUTTON.START]: 1 })).pressed.confirm).toBe(true);
+    expect(padStep(releasedButtons(), pad([0.05, -0.1, 0.1, 0])).active).toBe(false); // stick drift ignored
+  });
+
+  it('picks the first connected pad and prefers the standard mapping', () => {
+    const a = { ...pad(), mapping: '' };
+    const b = { ...pad(), mapping: 'standard' };
+    const off = { ...pad(undefined, {}, false), mapping: 'standard' };
+    expect(pickPad([null, off, a, b])).toBe(b);
+    expect(pickPad([null, a])).toBe(a);
+    expect(pickPad([null, off])).toBeNull();
+    expect(pickPad(null)).toBeNull();
+  });
+
+  it('aims with the right stick, else the left stick, else the nearest hostile, else the last direction', () => {
+    const at = { x: 640, y: 400 };
+    const right = padAimPoint(at, { move: { x: 1, y: 0 }, aim: { x: 0, y: 0.5 } }, { x: 0, y: -1 }, [{ x: 700, y: 400 }]);
+    expect(right.point).toEqual({ x: 640, y: 400 + PAD_AIM_REACH });
+    const left = padAimPoint(at, { move: { x: -0.4, y: 0 }, aim: { x: 0, y: 0 } }, { x: 0, y: -1 }, [{ x: 700, y: 400 }]);
+    expect(left.point).toEqual({ x: 640 - PAD_AIM_REACH, y: 400 });
+    const near = padAimPoint(at, { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 } }, { x: 0, y: -1 }, [
+      { x: 900, y: 400 },
+      { x: 640, y: 500 },
+    ]);
+    expect(near.point).toEqual({ x: 640, y: 500 });
+    expect(near.dir.y).toBeCloseTo(1, 9);
+    const hold = padAimPoint(at, { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 } }, { x: 3, y: 4 });
+    expect(hold.dir.x).toBeCloseTo(0.6, 9);
+    expect(hold.point.y).toBeCloseTo(400 + 0.8 * PAD_AIM_REACH, 9);
+    expect(padAimPoint(at, { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 } }, { x: 0, y: 0 }).dir).toEqual({ x: 0, y: -1 });
+  });
+
+  it('a pad-driven input frame plays the engine like keyboard + mouse', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 480 };
+    const r = spawnEnemy(s, 'rusher', { x: 640, y: 620 });
+    const frame = padStep(releasedButtons(), pad([0, 0, 0, 0], { [PAD_BUTTON.RT]: 1 }));
+    const aim = padAimPoint(s.player.pos, frame, { x: 0, y: -1 }, [r.pos]);
+    step(s, { ...idleInput(), moveX: frame.move.x, moveY: frame.move.y, aimX: aim.point.x, aimY: aim.point.y, fire: frame.buttons.fire });
+    expect(s.stats.kills).toBe(1);
+  });
+});
+
+// --------------------------------------------------------- telemetry trace
+
+describe('60-second match telemetry trace', () => {
+  it('samples at 1 Hz from t=0 through t=60 on a full run', () => {
+    const s = quiet();
+    run(s, 60 * 61);
+    const tl = s.result!.timeline;
+    expect(tl.length).toBe(61);
+    expect(tl.map((x) => x.t)).toEqual(Array.from({ length: 61 }, (_, i) => i));
+    expect(tl.every((x) => x.avgRelay === 100 && x.minRelay === 100 && x.mult === 1 && x.events.length === 0)).toBe(true);
+  });
+
+  it('is deterministic and its event ticks reconcile exactly with match stats', () => {
+    const a = simulate(cfg(9001), botInput).result!;
+    const b = simulate(cfg(9001), botInput).result!;
+    expect(a.timeline).toEqual(b.timeline);
+    const totals = eventTotals(a.timeline);
+    expect(totals.lockBreak).toBe(a.stats.locksBroken);
+    expect(totals.shieldCrack).toBe(a.stats.breachersCracked);
+    expect(totals.jamCut).toBe(a.stats.jammersCancelled);
+    expect(totals.breach).toBe(a.stats.breaches);
+    expect(Math.max(...a.timeline.map((x) => x.mult))).toBe(comboMultiplier(a.stats.peakCombo));
+    for (let i = 1; i < a.timeline.length; i++) {
+      const x = a.timeline[i];
+      expect(x.t).toBeGreaterThan(a.timeline[i - 1].t);
+      expect(x.minRelay).toBeLessThanOrEqual(x.avgRelay);
+      expect(x.mult).toBeGreaterThanOrEqual(comboMultiplier(x.combo));
+    }
+  });
+
+  it('stamps a smoke lock break and a flash crack into the second they happen', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 500 };
+    spawnEnemy(s, 'sniper', { x: 640, y: 660 }, { perch: { x: 640, y: 660 }, sniperCd: 0 });
+    run(s, 30); // t = 0.5 s, lock is building
+    step(s, aimAt(s, { x: 640, y: 580 }, { smoke: true }));
+    run(s, 60 * 1.5); // into second 2
+    spawnEnemy(s, 'breacher', { x: 760, y: 500 }, { facing: Math.PI });
+    step(s, aimAt(s, { x: 760, y: 500 }, { flash: true }));
+    run(s, 60);
+    expect(s.telemetry[1].events).toEqual(['lockBreak']);
+    expect(s.telemetry[3].events).toEqual(['shieldCrack']);
+  });
+
+  it('closes an early overrun at the exact breach time with the breach ticks', () => {
+    const s = quiet();
+    s.relays.forEach((r) => (r.integrity = 1));
+    s.relays.forEach((r) => spawnEnemy(s, 'rusher', { x: r.pos.x, y: r.pos.y - 60 }));
+    run(s, 300);
+    const tl = s.result!.timeline;
+    const last = tl[tl.length - 1];
+    expect(last.t).toBeCloseTo(s.t, 1);
+    expect(last.t).toBeLessThan(5);
+    expect(last.avgRelay).toBe(0);
+    expect(eventTotals(tl).breach).toBe(3);
+  });
+
+  it('projects into the sparkline box: in-bounds, stepped multiplier, act guides', () => {
+    const tl = worstCase().timeline;
+    const sp = sparkline(tl, 1000, 50, 60, 3);
+    for (const p of [...sp.relay, ...sp.minRelay, ...sp.mult]) {
+      expect(p.x).toBeGreaterThanOrEqual(0);
+      expect(p.x).toBeLessThanOrEqual(1000);
+      expect(p.y).toBeGreaterThanOrEqual(3);
+      expect(p.y).toBeLessThanOrEqual(47);
+    }
+    expect(sp.relay[0]).toEqual({ x: 0, y: 3 }); // 100% integrity on the top rail
+    expect(sp.mult[0].y).toBe(47); // ×1 on the bottom rail
+    expect(sp.mult[1].y).toBe(3); // ×4 on the top rail
+    expect(sp.mult.length).toBe(1 + 2 * 60);
+    expect(sp.ticks.length).toBe(60 * 4);
+    expect(sp.acts).toEqual([333.3, 750]);
+    expect(sp.endX).toBe(1000);
+    expect(toPath(sp.relay.slice(0, 2))).toBe('M0 3 L16.7 3.4');
+    expect(sparkline([], 100, 20).endX).toBe(0);
+    // with a tick band reserved, curves stay below every tick lane
+    const banded = sparkline(tl, 1000, 60, 60, 3, TICK_BAND);
+    const lowestTick = tickLaneY(2) + 3;
+    for (const p of [...banded.relay, ...banded.minRelay, ...banded.mult]) {
+      expect(p.y).toBeGreaterThan(lowestTick);
+      expect(p.y).toBeLessThanOrEqual(57);
+    }
+  });
+});
+
+// ------------------------------------------------------- booth event label
+
+describe('?event= booth label', () => {
+  it('sanitizes to upper-case safe glyphs, 24 chars, with a default', () => {
+    expect(DEFAULT_EVENT_LABEL).toBe('SKY\u2019S THE LIMIT 2026');
+    expect(sanitizeEventLabel(null)).toBe(DEFAULT_EVENT_LABEL);
+    expect(sanitizeEventLabel('   ')).toBe(DEFAULT_EVENT_LABEL);
+    expect(sanitizeEventLabel(new URLSearchParams('event=GDC+2027').get('event'))).toBe('GDC 2027');
+    expect(sanitizeEventLabel('lan   finals  <script>alert(1)</script>')).toBe('LAN FINALS SCRIPT ALERT');
+    expect(sanitizeEventLabel('Café Ñ LAN')).toBe('CAFE N LAN');
+    expect(sanitizeEventLabel('💥💥')).toBe(DEFAULT_EVENT_LABEL);
+    const long = sanitizeEventLabel('SEATTLE FAN FEST WATCH PARTY 2027');
+    expect(long.length).toBeLessThanOrEqual(EVENT_LABEL_MAX);
+    expect(long).toBe('SEATTLE FAN FEST WATCH P');
+    expect(sanitizeEventLabel('GDC 2027 - BOOTH #9')).toBe('GDC 2027 - BOOTH #9');
+  });
+});
+
+// --------------------------------------------- score card telemetry strip
+
+describe('score card telemetry strip and event label', () => {
+  const draw = (event?: string) => {
+    const { g, rects } = recordingContext();
+    const model = buildCardModel(worstCase(), 'WWW', event);
+    return { model, rects, ...drawScorecard(g, model, '2026-03-18') };
+  };
+
+  it('sits inside the safe frame between the stat grid and the footer', () => {
+    const { texts, rects } = draw();
+    expect(CARD_SPARK.x).toBeGreaterThanOrEqual(CARD_SAFE.x);
+    expect(CARD_SPARK.x + CARD_SPARK.w).toBeLessThanOrEqual(CARD_SAFE.x + CARD_SAFE.w);
+    expect(CARD_SPARK.y + CARD_SPARK.h).toBeLessThanOrEqual(CARD_SAFE.y + CARD_SAFE.h);
+    const byId = Object.fromEntries(texts.map((t) => [t.id, t]));
+    const statBottom = Math.max(...texts.filter((t) => t.id.startsWith('stat')).map((t) => t.y + t.h));
+    expect(byId.sparkTitle.y).toBeGreaterThan(statBottom);
+    expect(byId.sparkTitle.y + byId.sparkTitle.h).toBeLessThanOrEqual(CARD_SPARK.y);
+    expect(byId.footer.y).toBeGreaterThan(CARD_SPARK.y + CARD_SPARK.h);
+    expect(byId.rank.y + byId.rank.h).toBeLessThan(byId.sparkTitle.y);
+    // every text run stays clear of the plot box
+    for (const t of texts) {
+      const hit = t.x < CARD_SPARK.x + CARD_SPARK.w && CARD_SPARK.x < t.x + t.w && t.y < CARD_SPARK.y + CARD_SPARK.h && CARD_SPARK.y < t.y + t.h;
+      expect(hit, t.id).toBe(false);
+    }
+    // all tick marks (fillRect) drawn inside the plot box
+    const inBox = rects.filter(([x, y]) => y >= CARD_SPARK.y && y < CARD_SPARK.y + CARD_SPARK.h && x >= CARD_SPARK.x - 1);
+    expect(inBox.length).toBeGreaterThanOrEqual(1 + 60 * 4);
+    for (const [x, y, w, h] of inBox) {
+      expect(x + w).toBeLessThanOrEqual(CARD_SPARK.x + CARD_SPARK.w);
+      expect(y + h).toBeLessThanOrEqual(CARD_SPARK.y + CARD_SPARK.h);
+    }
+  });
+
+  it('carries the legend and the booth event label in header and footer', () => {
+    const { texts, model } = draw('GDC 2027');
+    const byId = Object.fromEntries(texts.map((t) => [t.id, t.text]));
+    expect(model.event).toBe('GDC 2027');
+    expect(model.timeline.length).toBe(61);
+    expect(byId.seed).toContain('GDC 2027');
+    expect(byId.footer).toContain('GDC 2027');
+    expect(byId['legend.relay']).toBe('RELAY INTEGRITY');
+    expect(byId['legend.mult']).toBe('COMBO \u00d7');
+    expect(byId['legend.lockBreak']).toBe('SMOKE LOCK BREAK');
+    expect(byId['legend.shieldCrack']).toBe('FLASH CRACK');
+    expect(draw().model.event).toBe(DEFAULT_EVENT_LABEL);
+  });
+
+  it('a max-length event label still fits with zero overlaps', () => {
+    const { texts } = draw('W'.repeat(EVENT_LABEL_MAX));
+    for (const t of texts) {
+      expect(t.x, t.id).toBeGreaterThanOrEqual(CARD_SAFE.x);
+      expect(t.x + t.w, t.id).toBeLessThanOrEqual(CARD_SAFE.x + CARD_SAFE.w);
+      expect(t.size, t.id).toBeGreaterThanOrEqual(9);
+    }
+    for (let i = 0; i < texts.length; i++)
+      for (let j = i + 1; j < texts.length; j++) {
+        const a = texts[i];
+        const b = texts[j];
+        expect(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h, `${a.id} × ${b.id}`).toBe(false);
+      }
   });
 });
