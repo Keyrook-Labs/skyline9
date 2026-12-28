@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680" font-family="JetBrains Mono, ui-monospace, Menlo, monospace">
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#F2F4F8" stroke-opacity="0.04" stroke-width="1"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#00AEEF"/>
+    </marker>
+    <marker id="arrowA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#F5A623"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="680" fill="#0A0D12"/>
+  <rect x="24" y="24" width="1152" height="632" fill="#10151E"/>
+  <rect x="24" y="24" width="1152" height="632" fill="url(#grid)"/>
+  <rect x="24" y="24" width="6" height="632" fill="#00AEEF"/>
+  <path d="M24 50V24H50M1150 24H1176V50M1176 630V656H1150M50 656H24V630" fill="none" stroke="#F2F4F8" stroke-width="2"/>
+
+  <text x="60" y="72" fill="#F2F4F8" font-family="Space Grotesk, Helvetica, Arial, sans-serif" font-size="28" font-weight="700">SKYLINE 9</text>
+  <text x="214" y="71" fill="#00AEEF" font-size="14" font-weight="600">// RELAY OVERRIDE · SYSTEM ARCHITECTURE</text>
+  <text x="60" y="96" fill="#F2F4F8" fill-opacity="0.55" font-size="11" letter-spacing="1.5">PURE DETERMINISTIC CORE  ·  EVENT STREAM  ·  PRESENTATION SHELL</text>
+
+  <!-- lane labels -->
+  <g font-size="10" letter-spacing="2" fill="#F2F4F8" fill-opacity="0.45">
+    <text x="60" y="140">01 · DETERMINISTIC CORE (NO DOM, NO Math.random, NO CLOCK)</text>
+    <text x="60" y="380">02 · PRESENTATION (BROWSER)</text>
+    <text x="60" y="572">03 · PERSISTENCE + SHARE</text>
+  </g>
+  <line x1="60" y1="356" x2="1140" y2="356" stroke="#F2F4F8" stroke-opacity="0.12"/>
+  <line x1="60" y1="548" x2="1140" y2="548" stroke="#F2F4F8" stroke-opacity="0.12"/>
+
+  <!-- core boxes -->
+  <g>
+    <rect x="60" y="156" width="210" height="150" fill="#0A0D12" stroke="#F2F4F8" stroke-opacity="0.5"/>
+    <text x="76" y="182" fill="#F2F4F8" font-size="14" font-weight="700">prng.ts</text>
+    <text x="76" y="206" fill="#F2F4F8" fill-opacity="0.6" font-size="11">Mulberry32 32-bit PRNG</text>
+    <text x="76" y="224" fill="#F2F4F8" fill-opacity="0.6" font-size="11">FNV-1a string hash</text>
+    <text x="76" y="242" fill="#F2F4F8" fill-opacity="0.6" font-size="11">dailySeed(UTC date)</text>
+    <text x="76" y="286" fill="#18D49E" font-size="10" letter-spacing="1">SAME SEED = SAME WAVES</text>
+
+    <rect x="300" y="156" width="250" height="150" fill="#0A0D12" stroke="#F2F4F8" stroke-opacity="0.5"/>
+    <text x="316" y="182" fill="#F2F4F8" font-size="14" font-weight="700">arena.ts</text>
+    <text x="316" y="206" fill="#F2F4F8" fill-opacity="0.6" font-size="11">8 walls · 3 relays · 5 perches</text>
+    <text x="316" y="224" fill="#F2F4F8" fill-opacity="0.6" font-size="11">Liang-Barsky ray vs rect</text>
+    <text x="316" y="242" fill="#F2F4F8" fill-opacity="0.6" font-size="11">quadratic ray vs smoke circle</text>
+    <text x="316" y="260" fill="#F2F4F8" fill-opacity="0.6" font-size="11">corner-node one-hop steering</text>
+    <text x="316" y="286" fill="#18D49E" font-size="10" letter-spacing="1">UNIT TESTED GEOMETRY</text>
+
+    <rect x="580" y="156" width="330" height="150" fill="#0A0D12" stroke="#00AEEF" stroke-width="2"/>
+    <text x="596" y="182" fill="#F2F4F8" font-size="14" font-weight="700">engine.ts</text>
+    <text x="760" y="182" fill="#00AEEF" font-size="10" letter-spacing="1">FIXED STEP 1/60 s</text>
+    <text x="596" y="206" fill="#F2F4F8" fill-opacity="0.6" font-size="11">step(state, input) → events[]</text>
+    <text x="596" y="224" fill="#F2F4F8" fill-opacity="0.6" font-size="11">Rusher · Sniper · Jammer · Breacher · Core</text>
+    <text x="596" y="242" fill="#F2F4F8" fill-opacity="0.6" font-size="11">combo ×1-×4 · pierce · 28 ms hit-stop</text>
+    <text x="596" y="260" fill="#F2F4F8" fill-opacity="0.6" font-size="11">3 acts · clutch bonus · S+..C rank</text>
+    <text x="596" y="286" fill="#F5A623" font-size="10" letter-spacing="1">botInput(state): ATTRACT AUTOPILOT</text>
+
+    <rect x="940" y="156" width="200" height="150" fill="#0A0D12" stroke="#F2F4F8" stroke-opacity="0.5"/>
+    <text x="956" y="182" fill="#F2F4F8" font-size="14" font-weight="700">types.ts</text>
+    <text x="956" y="206" fill="#F2F4F8" fill-opacity="0.6" font-size="11">readonly GameConfig</text>
+    <text x="956" y="224" fill="#F2F4F8" fill-opacity="0.6" font-size="11">plain-data GameState</text>
+    <text x="956" y="242" fill="#F2F4F8" fill-opacity="0.6" font-size="11">InputFrame</text>
+    <text x="956" y="260" fill="#F2F4F8" fill-opacity="0.6" font-size="11">GameEvent union</text>
+    <text x="956" y="286" fill="#18D49E" font-size="10" letter-spacing="1">41 VITEST CHECKS</text>
+  </g>
+  <path d="M270 231H296" stroke="#00AEEF" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M550 231H576" stroke="#00AEEF" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M940 231H914" stroke="#F2F4F8" stroke-opacity="0.5" stroke-dasharray="3 4"/>
+
+  <!-- presentation -->
+  <g>
+    <rect x="60" y="396" width="250" height="124" fill="#0A0D12" stroke="#F2F4F8" stroke-opacity="0.5"/>
+    <text x="76" y="422" fill="#F2F4F8" font-size="14" font-weight="700">App.tsx</text>
+    <text x="76" y="446" fill="#F2F4F8" fill-opacity="0.6" font-size="11">rAF accumulator → fixed steps</text>
+    <text x="76" y="464" fill="#F2F4F8" fill-opacity="0.6" font-size="11">input → InputFrame</text>
+    <text x="76" y="482" fill="#F2F4F8" fill-opacity="0.6" font-size="11">44 px HUD · 36 px dock</text>
+    <text x="76" y="500" fill="#F2F4F8" fill-opacity="0.6" font-size="11">attract · match · report · kiosk</text>
+
+    <rect x="340" y="396" width="290" height="124" fill="#0A0D12" stroke="#F2F4F8" stroke-opacity="0.5"/>
+    <text x="356" y="422" fill="#F2F4F8" font-size="14" font-weight="700">renderer.ts</text>
+    <text x="356" y="446" fill="#F2F4F8" fill-opacity="0.6" font-size="11">DPR-scaled Canvas 2D, letterboxed</text>
+    <text x="356" y="464" fill="#F2F4F8" fill-opacity="0.6" font-size="11">cached blueprint layer + walls</text>
+    <text x="356" y="482" fill="#F2F4F8" fill-opacity="0.6" font-size="11">narrowing sniper telegraphs, smoke</text>
+    <text x="356" y="500" fill="#F2F4F8" fill-opacity="0.6" font-size="11">sparks · shake · minimap · banners</text>
+
+    <rect x="660" y="396" width="250" height="124" fill="#0A0D12" stroke="#F2F4F8" stroke-opacity="0.5"/>
+    <text x="676" y="422" fill="#F2F4F8" font-size="14" font-weight="700">audio.ts</text>
+    <text x="676" y="446" fill="#F2F4F8" fill-opacity="0.6" font-size="11">WebAudio synth, gesture-gated</text>
+    <text x="676" y="464" fill="#F2F4F8" fill-opacity="0.6" font-size="11">rail transient · bandpass hiss</text>
+    <text x="676" y="482" fill="#F2F4F8" fill-opacity="0.6" font-size="11">lock hum · pentatonic chimes</text>
+    <text x="676" y="500" fill="#F2F4F8" fill-opacity="0.6" font-size="11">clutch heartbeat · SFX toggle</text>
+
+    <rect x="940" y="396" width="200" height="124" fill="#0A0D12" stroke="#F2F4F8" stroke-opacity="0.5"/>
+    <text x="956" y="422" fill="#F2F4F8" font-size="14" font-weight="700">styles.css</text>
+    <text x="956" y="446" fill="#F2F4F8" fill-opacity="0.6" font-size="11">7 palette tokens</text>
+    <text x="956" y="464" fill="#F2F4F8" fill-opacity="0.6" font-size="11">hairlines, ≤2 px radius</text>
+    <text x="956" y="482" fill="#F2F4F8" fill-opacity="0.6" font-size="11">no blur, no glow</text>
+    <text x="956" y="500" fill="#F2F4F8" fill-opacity="0.6" font-size="11">1280×800, zero scroll</text>
+  </g>
+  <path d="M745 306V340H185V392" fill="none" stroke="#F5A623" stroke-width="1.5" marker-end="url(#arrowA)"/>
+  <text x="760" y="334" fill="#F5A623" font-size="10" letter-spacing="1">GameEvent[] per frame</text>
+  <path d="M485 340V392" stroke="#F5A623" stroke-width="1.5" marker-end="url(#arrowA)"/>
+  <path d="M785 340V392" stroke="#F5A623" stroke-width="1.5" marker-end="url(#arrowA)"/>
+  <path d="M290 396V320H640V310" fill="none" stroke="#00AEEF" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+  <text x="140" y="315" fill="#00AEEF" font-size="10" letter-spacing="1">InputFrame (player or bot)</text>
+
+  <!-- persistence -->
+  <g>
+    <rect x="60" y="588" width="520" height="48" fill="#0A0D12" stroke="#F2F4F8" stroke-opacity="0.5"/>
+    <text x="76" y="617" fill="#F2F4F8" font-size="13" font-weight="700">leaderboard.ts</text>
+    <text x="210" y="617" fill="#F2F4F8" fill-opacity="0.6" font-size="11">localStorage Top-10 · seed partitions · booth rivals</text>
+    <rect x="620" y="588" width="520" height="48" fill="#0A0D12" stroke="#F2F4F8" stroke-opacity="0.5"/>
+    <text x="636" y="617" fill="#F2F4F8" font-size="13" font-weight="700">scorecard.ts</text>
+    <text x="760" y="617" fill="#F2F4F8" fill-opacity="0.6" font-size="11">1200×630 offscreen card → skyline9-scorecard.png</text>
+  </g>
+  <path d="M185 520V584" stroke="#00AEEF" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M250 520V552H880V584" fill="none" stroke="#00AEEF" stroke-width="1.5" marker-end="url(#arrow)"/>
+</svg>

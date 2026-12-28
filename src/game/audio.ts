@@ -1,0 +1,199 @@
+/**
+ * Procedural WebAudio arcade synth. No samples, no speech synthesis.
+ * The AudioContext is only created inside a user gesture (unlock()).
+ */
+import type { GameEvent } from './types';
+
+const PENTATONIC = [0, 2, 4, 7, 9];
+
+export class ArcadeAudio {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private noise: AudioBuffer | null = null;
+  private lockOsc: OscillatorNode | null = null;
+  private lockGain: GainNode | null = null;
+  private lastShot = 0;
+  enabled = true;
+
+  /** Call from a click / keydown handler. Safe to call repeatedly. */
+  unlock(): void {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      return;
+    }
+    const Ctor: typeof AudioContext | undefined =
+      window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    const ctx = new Ctor();
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.ratio.value = 6;
+    const master = ctx.createGain();
+    master.gain.value = this.enabled ? 0.55 : 0;
+    master.connect(comp).connect(ctx.destination);
+    const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    let seed = 1234567;
+    for (let i = 0; i < data.length; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      data[i] = seed / 2147483648 - 1;
+    }
+    const lockOsc = ctx.createOscillator();
+    lockOsc.type = 'sawtooth';
+    lockOsc.frequency.value = 110;
+    const lockFilter = ctx.createBiquadFilter();
+    lockFilter.type = 'lowpass';
+    lockFilter.frequency.value = 700;
+    const lockGain = ctx.createGain();
+    lockGain.gain.value = 0;
+    lockOsc.connect(lockFilter).connect(lockGain).connect(master);
+    lockOsc.start();
+    Object.assign(this, { ctx, master, noise: buf, lockOsc, lockGain });
+  }
+
+  setEnabled(on: boolean): void {
+    this.enabled = on;
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(on ? 0.55 : 0, this.ctx.currentTime, 0.02);
+  }
+
+  /** Continuous sniper-lock warning hum, 0..1. */
+  setLock(level: number): void {
+    if (!this.ctx || !this.lockGain || !this.lockOsc) return;
+    const t = this.ctx.currentTime;
+    this.lockGain.gain.setTargetAtTime(level > 0 ? 0.04 + level * 0.1 : 0, t, 0.04);
+    this.lockOsc.frequency.setTargetAtTime(110 + level * 330, t, 0.05);
+  }
+
+  silence(): void {
+    this.setLock(0);
+  }
+
+  private tone(freq: number, dur: number, type: OscillatorType, vol: number, slideTo?: number, delay = 0): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.enabled) return;
+    const t = ctx.currentTime + delay;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+
+  private burst(dur: number, vol: number, filter: BiquadFilterType, freq: number, q = 1, sweepTo?: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise || !this.enabled) return;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = filter;
+    f.frequency.setValueAtTime(freq, t);
+    if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + dur);
+    f.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t, Math.random() * 0.5);
+    src.stop(t + dur + 0.02);
+  }
+
+  railshot(pierce: boolean): void {
+    const now = performance.now();
+    if (now - this.lastShot < 40) return;
+    this.lastShot = now;
+    this.tone(pierce ? 1900 : 1500, 0.07, 'square', 0.12, 220);
+    this.burst(0.05, 0.22, 'highpass', 3200);
+    this.tone(90, 0.06, 'sine', 0.25, 45);
+  }
+
+  smoke(): void {
+    this.burst(0.9, 0.35, 'bandpass', 2400, 0.8, 500);
+    this.tone(180, 0.15, 'triangle', 0.12, 80);
+  }
+
+  flash(): void {
+    this.tone(220, 0.32, 'sawtooth', 0.14, 2400);
+    this.tone(660, 0.25, 'square', 0.06, 3200, 0.03);
+    this.burst(0.18, 0.18, 'highpass', 1800, 1, 6000);
+  }
+
+  combo(n: number): void {
+    const deg = PENTATONIC[(n - 1) % 5];
+    const oct = Math.min(2, Math.floor((n - 1) / 5));
+    const f = 523.25 * Math.pow(2, (deg + oct * 12) / 12);
+    this.tone(f, 0.16, 'triangle', 0.16);
+    this.tone(f * 2, 0.08, 'sine', 0.05);
+  }
+
+  kill(): void {
+    this.burst(0.12, 0.25, 'lowpass', 1600, 1, 200);
+  }
+
+  tier(mult: number): void {
+    [0, 4, 7, 12].forEach((s, i) => this.tone(392 * Math.pow(2, (s + mult * 2) / 12), 0.12, 'square', 0.07, undefined, i * 0.05));
+  }
+
+  heartbeat(intensity: number): void {
+    this.tone(62, 0.14, 'sine', 0.5 + intensity * 0.3, 40);
+    this.tone(58, 0.12, 'sine', 0.35 + intensity * 0.2, 38, 0.16);
+  }
+
+  playEvent(ev: GameEvent): void {
+    switch (ev.type) {
+      case 'shot':
+        return this.railshot(ev.pierce);
+      case 'smoke':
+        return this.smoke();
+      case 'flash':
+        return this.flash();
+      case 'kill':
+        this.kill();
+        return this.combo(ev.combo);
+      case 'comboTier':
+        return this.tier(ev.multiplier);
+      case 'deflect':
+        return this.tone(2600, 0.05, 'square', 0.08, 1800);
+      case 'crack':
+        return this.burst(0.2, 0.3, 'bandpass', 900, 2);
+      case 'lockBroken':
+        return this.tone(880, 0.18, 'triangle', 0.1, 220);
+      case 'sniperFire':
+        this.burst(0.25, 0.35, 'lowpass', 900, 1, 120);
+        return this.tone(140, 0.2, 'sawtooth', 0.18, 40);
+      case 'playerHit':
+        return this.tone(180, 0.35, 'square', 0.14, 60);
+      case 'breach':
+        this.tone(110, 0.6, 'sawtooth', 0.22, 40);
+        return this.burst(0.5, 0.3, 'lowpass', 600, 1, 80);
+      case 'relayHit':
+        if (ev.amount >= 5) this.tone(300, 0.1, 'square', 0.06, 200);
+        return;
+      case 'core':
+        [0, 7, 12, 19].forEach((s, i) => this.tone(659 * Math.pow(2, s / 12), 0.1, 'square', 0.08, undefined, i * 0.045));
+        return;
+      case 'heartbeat':
+        return this.heartbeat(ev.intensity);
+      case 'act':
+        return this.tone(440, 0.3, 'triangle', 0.12, 880);
+      case 'end':
+        this.silence();
+        if (ev.survived) [0, 4, 7, 12, 16].forEach((s, i) => this.tone(523.25 * Math.pow(2, s / 12), 0.22, 'triangle', 0.14, undefined, i * 0.09));
+        else this.tone(220, 0.8, 'sawtooth', 0.16, 55);
+        return;
+      default:
+        return;
+    }
+  }
+
+  start(): void {
+    this.tone(330, 0.08, 'square', 0.1);
+    this.tone(660, 0.12, 'square', 0.1, undefined, 0.08);
+  }
+}

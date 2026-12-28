@@ -1,0 +1,74 @@
+# Devpost submission: ready-to-paste fields
+
+**Project name:** SKYLINE 9 // RELAY OVERRIDE
+
+**Category:** Category 3: Event Mini Game
+
+**Tagline (≤ 200 chars):** A 60-second tactical reflex arcade game for the Cloud9 booth: hold three Sky-Relays, smoke the sniper locks, flash the shields, and post your rank. Same Daily Seed for everyone in line.
+
+**Built with:** TypeScript, React 19, Vite, HTML5 Canvas 2D, Web Audio API, Vitest, localStorage, JetBrains Mono (font)
+
+**Try it:** `docs/index.html` via GitHub Pages (static bundle, relative paths, works offline)
+
+---
+
+## Inspiration
+
+At a LAN or GDC booth, the game on the monitor competes with casters, music and a queue. Most of the people looking at the screen are spectators, not players. We wanted a game that a fan learns in five seconds, finishes in sixty, and whose rank a crowd can read from two metres away. We also wanted the booth screen to stay busy when nobody is playing.
+
+## What it does
+
+You pilot an Interceptor Drone and defend three Sky-Relay beacons (ALPHA, CENTER, BRAVO) for 60.0 seconds against five readable archetypes:
+
+- **Rusher** (chevron wedge): a fast flanker that rams the nearest relay.
+- **Sightline Sniper** (diamond): paints a crimson laser that narrows over 1.3 s. Drop a **Carbon Smoke Veil** across it to break the lock on the spot.
+- **EMP Jammer** (hex ring): parks and drains a relay through a tether. An **Arc Flash Pulse** cuts the channel.
+- **Shield Breacher** (armoured kite): its front shield deflects railshots. Flank it, or flash it to crack the shield and score 2× crits.
+- **Overclock Core** (bonus drop): +500 points, both cooldowns refreshed, and 3 s of Overdrive.
+
+Kills chain a combo up to ×4. At ×3 the railshot pierces, and a multi-kill triggers a 28 ms hit-stop. The match runs in three acts: Opening Contact, Mid-Round Split and Clutch Overtime, with a heartbeat for the last 10 seconds. Survivors earn a Relay Integrity Bonus, a Zero-Breach Perfect Hold medal and a rank from S+ to C.
+
+Booth features:
+
+- an **attract mode** in which a deterministic autopilot plays the real engine live;
+- a **Daily Booth Seed**, so every cabinet and every fan in line gets the same 60 seconds;
+- a **3-letter tag** on a per-seed Top-10 board;
+- a **one-click PNG score card**;
+- a **Kiosk Mode** that hides dev chrome and returns to attract after 20 s idle;
+- full **one-hand glide / touch** controls.
+
+## How we built it
+
+- `engine.ts`: a pure, headless 1/60 s fixed-timestep simulation. It has no DOM, no `Math.random` and no clock. Randomness is a Mulberry32 state held inside the game state, and the wave schedule is generated up front from the seed.
+- `arena.ts`: Liang–Barsky segment-vs-rect tests for cover walls, a quadratic segment-vs-circle test for smoke occlusion, and one-hop corner-node steering.
+- `renderer.ts`: a DPR-scaled Canvas 2D renderer with a cached blueprint layer, narrowing sniper telegraphs, smoke clouds, directional sparks, event-sized screen shake and a tactical minimap.
+- `audio.ts`: a WebAudio synth that starts only after a user gesture and can be muted. It covers the railshot transient, a band-passed smoke hiss, the flash sweep, a sniper-lock hum, pentatonic combo chimes and the clutch heartbeat. It never uses speech synthesis.
+- `scorecard.ts` and `leaderboard.ts`: an offscreen 1200×630 PNG card, and a localStorage Top-10 partitioned by seed with deterministic booth rivals.
+- **41 Vitest tests** cover PRNG determinism, ray-wall and ray-smoke occlusion, sniper locks broken by smoke, shield deflection and flash cracks, jammer drain and cancel, combo tiers and piercing, the 60 s win condition and early loss, leaderboard sorting and partitions, autopilot decisions, and a CSS hygiene check (palette tokens present, no radius above 2 px, no glow, no blur).
+
+## Challenges we ran into
+
+- **Making smoke feel instant.** The lock has to break on the frame the veil lands, not the next tick. Occlusion is checked both when the veil is deployed and on every sniper update.
+- **Being fair to the stat.** A lock lost because the player ducked behind a wall is *not* counted as a "lock broken with smoke". Only real veil plays count.
+- **Keeping attract mode alive and honest.** The demo bot is a pure function of game state, with a small deterministic aim wobble so it misses sometimes. A demo loop replays identically, and an idle player is overrun in about 25 seconds, which the tests assert.
+
+## Accomplishments that we're proud of
+
+- The match is bit-for-bit reproducible from seed plus inputs, which is what makes the shared Daily Seed fair.
+- Each hostile has one silhouette, one telegraph and one counter, so a first-time player can read it from the legend.
+- The whole cabinet fits 1280×800 above the fold with no scrollbars and no modals.
+
+## What we learned
+
+Booth games are designed for the spectators as much as for the player. Telegraph timing, colour semantics and the length of the restart loop mattered more than adding content.
+
+## What's next for SKYLINE 9
+
+- A cabinet-to-cabinet Daily Seed board over a local network
+- Ghost replays of the top run, using the existing determinism (store inputs, replay through the same engine)
+- Gamepad support for arcade sticks
+- QR code on the score card that links to the booth's social page
+
+## Originality statement
+
+All names, units, maps, shapes, colours-by-meaning and sounds are original to this project. It contains no third-party game IP, no sample or image assets, and no speech synthesis. Fonts are open source (Space Grotesk, JetBrains Mono; SIL OFL). Code is MIT licensed.

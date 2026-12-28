@@ -1,0 +1,504 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  NAV_NODES,
+  WALLS,
+  lineOfSight,
+  pushOutOfRect,
+  raycast,
+  segmentCircleT,
+  segmentRectT,
+  smokeOccludes,
+  steerPoint,
+  wallsClear,
+} from './arena';
+import {
+  KILL_POINTS,
+  TUNING,
+  botInput,
+  buildSchedule,
+  comboMultiplier,
+  createGame,
+  idleInput,
+  makeConfig,
+  rankFor,
+  simulate,
+  spawnEnemy,
+  step,
+} from './engine';
+import {
+  BOARD_SIZE,
+  loadBoard,
+  memoryStore,
+  projectedPosition,
+  rivalsFor,
+  sanitizeTag,
+  saveEntry,
+  sortEntries,
+  type BoardEntry,
+} from './leaderboard';
+import { dailySeed, hashString, mulberry32 } from './prng';
+import { buildCardModel } from './scorecard';
+import type { GameState, InputFrame, Vec } from './types';
+
+const cfg = (seed = 1234) => makeConfig({ seed, seedLabel: 'TEST', mode: 'open' });
+/** A quiet arena: no scheduled waves or cores, so each test controls every hostile. */
+const quiet = (seed = 1234): GameState => createGame(cfg(seed), { schedule: [], coreTimes: [] });
+const aimAt = (_s: GameState, p: Vec, extra: Partial<InputFrame> = {}): InputFrame => ({
+  ...idleInput(),
+  aimX: p.x,
+  aimY: p.y,
+  ...extra,
+});
+const run = (s: GameState, frames: number, input: (s: GameState) => InputFrame = () => idleInput()) => {
+  for (let i = 0; i < frames && s.phase === 'playing'; i++) step(s, input(s));
+};
+
+// ------------------------------------------------------------------ PRNG
+
+describe('prng', () => {
+  it('mulberry32 is deterministic for a seed', () => {
+    const a = mulberry32(42);
+    const b = mulberry32(42);
+    const seqA = Array.from({ length: 50 }, a);
+    const seqB = Array.from({ length: 50 }, b);
+    expect(seqA).toEqual(seqB);
+    expect(seqA.every((v) => v >= 0 && v < 1)).toBe(true);
+  });
+
+  it('different seeds diverge', () => {
+    const a = Array.from({ length: 8 }, mulberry32(1));
+    const b = Array.from({ length: 8 }, mulberry32(2));
+    expect(a).not.toEqual(b);
+  });
+
+  it('daily seed is stable per UTC date and changes across days', () => {
+    const d1 = dailySeed(new Date('2026-03-18T09:00:00Z'));
+    const d1b = dailySeed(new Date('2026-03-18T23:59:00Z'));
+    const d2 = dailySeed(new Date('2026-03-19T09:00:00Z'));
+    expect(d1.seed).toBe(d1b.seed);
+    expect(d1.seed).not.toBe(d2.seed);
+    expect(d1.label).toMatch(/^D0318-[0-9A-F]{4}$/);
+    expect(hashString('abc')).toBe(hashString('abc'));
+  });
+
+  it('wave schedule is identical for the same seed and covers every archetype', () => {
+    const a = buildSchedule(777);
+    const b = buildSchedule(777);
+    expect(a).toEqual(b);
+    expect(buildSchedule(778)).not.toEqual(a);
+    const kinds = new Set(a.map((e) => e.kind));
+    expect([...kinds].sort()).toEqual(['breacher', 'jammer', 'rusher', 'sniper']);
+    for (let i = 1; i < a.length; i++) expect(a[i].t).toBeGreaterThanOrEqual(a[i - 1].t);
+    expect(a[a.length - 1].t).toBeLessThan(60);
+    // tempo escalates: Clutch Overtime is denser than Opening Contact
+    const rate = (lo: number, hi: number) => a.filter((e) => e.t >= lo && e.t < hi).length / (hi - lo);
+    expect(rate(45, 60)).toBeGreaterThan(rate(0, 20));
+  });
+});
+
+// -------------------------------------------------------------- geometry
+
+describe('arena line-of-sight math', () => {
+  const wall = { x: 100, y: 100, w: 20, h: 100 };
+
+  it('segment vs rect: hit, miss, and start-inside', () => {
+    expect(segmentRectT({ x: 0, y: 150 }, { x: 200, y: 150 }, wall)).toBeCloseTo(0.5, 5);
+    expect(segmentRectT({ x: 0, y: 50 }, { x: 200, y: 50 }, wall)).toBeNull();
+    expect(segmentRectT({ x: 110, y: 150 }, { x: 300, y: 150 }, wall)).toBe(0);
+    expect(segmentRectT({ x: 0, y: 150 }, { x: 90, y: 150 }, wall)).toBeNull();
+  });
+
+  it('walls block line of sight; open floor does not', () => {
+    const w = WALLS[0];
+    const left = { x: w.x - 60, y: w.y + w.h / 2 };
+    const right = { x: w.x + w.w + 60, y: w.y + w.h / 2 };
+    expect(wallsClear(left, right)).toBe(false);
+    expect(lineOfSight(left, right)).toBe(false);
+    expect(lineOfSight({ x: 640, y: 250 }, { x: 640, y: 380 })).toBe(true);
+  });
+
+  it('segment vs circle: entry parameter, tangent miss, behind miss', () => {
+    const c = { x: 100, y: 0 };
+    expect(segmentCircleT({ x: 0, y: 0 }, { x: 200, y: 0 }, c, 20)).toBeCloseTo(0.4, 5);
+    expect(segmentCircleT({ x: 0, y: 30 }, { x: 200, y: 30 }, c, 20)).toBeNull();
+    expect(segmentCircleT({ x: 200, y: 0 }, { x: 300, y: 0 }, c, 20)).toBeNull();
+    expect(segmentCircleT({ x: 100, y: 5 }, { x: 300, y: 0 }, c, 20)).toBe(0);
+  });
+
+  it('smoke circles occlude sightlines that pass through them only', () => {
+    const smokes = [{ pos: { x: 300, y: 300 }, r: 60 }];
+    expect(smokeOccludes({ x: 100, y: 300 }, { x: 500, y: 300 }, smokes)).toBe(true);
+    expect(smokeOccludes({ x: 100, y: 200 }, { x: 500, y: 200 }, smokes)).toBe(false);
+    expect(lineOfSight({ x: 640, y: 160 }, { x: 640, y: 400 }, { smokes: [{ pos: { x: 640, y: 280 }, r: 50 }] })).toBe(false);
+  });
+
+  it('railshot raycast stops at the first wall and circles are pushed out of walls', () => {
+    const w = WALLS[0];
+    const hit = raycast({ x: w.x - 100, y: w.y + 20 }, 0);
+    expect(hit.x).toBeCloseTo(w.x, 3);
+    const p = { x: w.x + 2, y: w.y + 50 };
+    expect(pushOutOfRect(p, 12, w)).toBe(true);
+    expect(p.x).toBeLessThanOrEqual(w.x - 12 + 1e-6);
+  });
+
+  it('navigation steers around a wall instead of through it', () => {
+    expect(NAV_NODES.length).toBeGreaterThan(8);
+    const w = WALLS[0];
+    const from = { x: w.x - 60, y: w.y + w.h / 2 };
+    const to = { x: w.x + w.w + 60, y: w.y + w.h / 2 };
+    const via = steerPoint(from, to, 12);
+    expect(via).not.toEqual(to);
+    expect(wallsClear(from, via)).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------- mechanics
+
+describe('sniper locks and smoke veil', () => {
+  const sniperAt = (s: GameState, pos: Vec) => {
+    const e = spawnEnemy(s, 'sniper', pos, { perch: { ...pos }, sniperCd: 0 });
+    return e;
+  };
+
+  it('sniper locks onto an exposed player and fires after 1.3s, suppressing and breaking combo', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 500 };
+    const sn = sniperAt(s, { x: 640, y: 640 });
+    s.combo = 7;
+    s.multiplier = 2;
+    s.comboTimer = 99;
+    run(s, 10);
+    expect(sn.lockTarget).toBe('player');
+    expect(sn.lock).toBeGreaterThan(0);
+    run(s, 80);
+    expect(s.stats.playerHits).toBe(1);
+    expect(s.player.suppressed).toBeGreaterThan(0);
+    expect(s.combo).toBe(0);
+  });
+
+  it('smoke veil instantly breaks an in-progress lock and confuses the sniper', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 500 };
+    const sn = sniperAt(s, { x: 640, y: 660 });
+    run(s, 30);
+    expect(sn.lock).toBeGreaterThan(0.2);
+    step(s, aimAt(s, { x: 640, y: 580 }, { smoke: true }));
+    expect(s.stats.locksBroken).toBe(1);
+    expect(sn.lockTarget).toBeNull();
+    expect(sn.confused).toBeGreaterThan(0);
+    expect(s.events.some((e) => e.type === 'lockBroken')).toBe(true);
+    expect(s.player.smokeCd).toBeCloseTo(TUNING.smokeCooldown, 1);
+    run(s, 100);
+    expect(s.stats.playerHits).toBe(0);
+  });
+
+  it('smoke cooldown gates a second veil', () => {
+    const s = quiet();
+    step(s, aimAt(s, { x: 640, y: 400 }, { smoke: true }));
+    step(s, aimAt(s, { x: 600, y: 400 }, { smoke: true }));
+    expect(s.smokes.length).toBe(1);
+  });
+});
+
+describe('shield breachers and arc flash', () => {
+  it('front shield deflects a standard railshot', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 500 };
+    // breacher south of the player, facing north (toward the player)
+    const b = spawnEnemy(s, 'breacher', { x: 640, y: 640 }, { facing: -Math.PI / 2 });
+    step(s, aimAt(s, b.pos, { fire: true }));
+    expect(b.hp).toBe(b.maxHp);
+    expect(s.events.some((e) => e.type === 'deflect')).toBe(true);
+  });
+
+  it('flanking shot damages a shielded breacher', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 500 };
+    const b = spawnEnemy(s, 'breacher', { x: 640, y: 640 }, { facing: Math.PI / 2 }); // facing away
+    step(s, aimAt(s, b.pos, { fire: true }));
+    expect(b.hp).toBe(b.maxHp - 1);
+  });
+
+  it('flash pulse cracks the shield, stuns, and exposes for 2x crit', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 500 };
+    const b = spawnEnemy(s, 'breacher', { x: 640, y: 640 }, { facing: -Math.PI / 2 });
+    step(s, aimAt(s, b.pos, { flash: true }));
+    expect(b.shield).toBe(false);
+    expect(b.stun).toBeGreaterThan(0);
+    expect(b.exposed).toBeGreaterThan(0);
+    expect(s.stats.breachersCracked).toBe(1);
+    step(s, aimAt(s, b.pos, { fire: true }));
+    expect(b.hp).toBe(b.maxHp - 2);
+    const hit = s.events.find((e) => e.type === 'hit');
+    expect(hit && hit.type === 'hit' && hit.crit).toBe(true);
+  });
+
+  it('flash respects its cone and walls', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 380 };
+    const behind = spawnEnemy(s, 'rusher', { x: 640, y: 250 });
+    step(s, aimAt(s, { x: 640, y: 600 }, { flash: true }));
+    expect(behind.stun).toBe(0);
+  });
+
+  it('EMP jammer drains its relay while channeling and flash cancels the channel', () => {
+    const s = quiet();
+    const relay = s.relays[1];
+    const j = spawnEnemy(s, 'jammer', { x: relay.pos.x + 150, y: relay.pos.y });
+    run(s, 120);
+    expect(j.channeling).toBe(true);
+    const before = relay.integrity;
+    run(s, 60);
+    expect(relay.integrity).toBeLessThan(before - 3);
+    s.player.pos = { x: j.pos.x - 120, y: j.pos.y + 30 };
+    step(s, aimAt(s, j.pos, { flash: true }));
+    expect(j.channeling).toBe(false);
+    expect(s.stats.jammersCancelled).toBe(1);
+    const stunned = relay.integrity;
+    run(s, 30);
+    expect(relay.integrity).toBe(stunned);
+  });
+});
+
+describe('scoring, combo and overdrive', () => {
+  it('combo multiplier tiers', () => {
+    expect([0, 4, 5, 9, 10, 19, 20, 50].map(comboMultiplier)).toEqual([1, 1, 2, 2, 3, 3, 4, 4]);
+  });
+
+  it('kills award base points times the multiplier', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 500 };
+    s.combo = 9; // next kill → combo 10 → ×3
+    s.comboTimer = 2;
+    const r = spawnEnemy(s, 'rusher', { x: 640, y: 640 });
+    step(s, aimAt(s, r.pos, { fire: true }));
+    expect(s.combo).toBe(10);
+    expect(s.multiplier).toBe(3);
+    expect(s.score).toBe(KILL_POINTS.rusher * 3);
+    expect(s.stats.peakCombo).toBe(10);
+  });
+
+  it('combo drops after the combo window expires', () => {
+    const s = quiet();
+    s.combo = 6;
+    s.multiplier = 2;
+    s.comboTimer = 0.5;
+    run(s, 40);
+    expect(s.combo).toBe(0);
+    expect(s.multiplier).toBe(1);
+  });
+
+  it('at 3x a piercing railshot drops two hostiles in line and triggers hit-stop', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 480 };
+    s.combo = 12;
+    s.multiplier = 3;
+    s.comboTimer = 2;
+    spawnEnemy(s, 'rusher', { x: 700, y: 480 });
+    spawnEnemy(s, 'rusher', { x: 780, y: 480 });
+    step(s, aimAt(s, { x: 900, y: 480 }, { fire: true }));
+    expect(s.stats.kills).toBe(2);
+    expect(s.hitStop).toBeCloseTo(TUNING.hitStop, 5);
+    expect(s.events.some((e) => e.type === 'multikill')).toBe(true);
+    const t = s.t;
+    step(s, idleInput());
+    expect(s.t).toBe(t); // world frozen during hit-stop
+  });
+
+  it('without pierce the first hostile absorbs the shot', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 480 };
+    spawnEnemy(s, 'rusher', { x: 700, y: 480 });
+    spawnEnemy(s, 'rusher', { x: 780, y: 480 });
+    step(s, aimAt(s, { x: 900, y: 480 }, { fire: true }));
+    expect(s.stats.kills).toBe(1);
+    expect(s.enemies.length).toBe(1);
+  });
+
+  it('overclock core grants +500, refreshes cooldowns and starts overdrive', () => {
+    const s = quiet();
+    s.player.smokeCd = 5;
+    s.player.flashCd = 7;
+    s.cores.push({ pos: { ...s.player.pos }, ttl: 5 });
+    step(s, idleInput());
+    expect(s.score).toBe(TUNING.coreBonus);
+    expect(s.player.smokeCd).toBe(0);
+    expect(s.player.flashCd).toBe(0);
+    expect(s.player.overdrive).toBeGreaterThan(2.9);
+    expect(s.stats.coresGrabbed).toBe(1);
+  });
+
+  it('rank thresholds map scores to S+ .. C', () => {
+    expect(rankFor(0)).toBe('C');
+    expect(rankFor(8000)).toBe('B');
+    expect(rankFor(15000)).toBe('A');
+    expect(rankFor(22000)).toBe('S');
+    expect(rankFor(30000)).toBe('S+');
+  });
+});
+
+describe('match flow', () => {
+  it('surviving 60.0s ends the match with integrity bonus and the Zero-Breach Perfect Hold medal', () => {
+    const s = quiet();
+    run(s, 60 * 61);
+    expect(s.phase).toBe('over');
+    const r = s.result!;
+    expect(r.survived).toBe(true);
+    expect(r.perfectHold).toBe(true);
+    expect(r.timeSurvived).toBeCloseTo(60, 1);
+    expect(r.integrityBonus).toBe(300 * TUNING.integrityBonusPerPoint);
+    expect(r.perfectHoldBonus).toBe(TUNING.perfectHoldBonus);
+    expect(r.score).toBe(3000 + 2500);
+    expect(s.events.some((e) => e.type === 'end')).toBe(true);
+  });
+
+  it('losing all three relays ends the match early with no clutch bonus', () => {
+    const s = quiet();
+    s.relays.forEach((r) => (r.integrity = 1));
+    s.relays.forEach((r) => spawnEnemy(s, 'rusher', { x: r.pos.x, y: r.pos.y - 60 }));
+    run(s, 120);
+    expect(s.phase).toBe('over');
+    expect(s.result!.survived).toBe(false);
+    expect(s.result!.integrityBonus).toBe(0);
+    expect(s.result!.relaysHeld).toBe(0);
+    expect(s.t).toBeLessThan(5);
+  });
+
+  it('acts escalate on schedule', () => {
+    const s = quiet();
+    run(s, 60 * 21);
+    expect(s.act).toBe(2);
+    run(s, 60 * 25);
+    expect(s.act).toBe(3);
+  });
+
+  it('identical seed + identical inputs → identical match (daily seed fairness)', () => {
+    const a = simulate(cfg(9001), botInput);
+    const b = simulate(cfg(9001), botInput);
+    expect(a.result).toEqual(b.result);
+    expect(a.frame).toBe(b.frame);
+  });
+});
+
+describe('attract-mode autopilot', () => {
+  it('fires at a visible hostile', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 480 };
+    spawnEnemy(s, 'rusher', { x: 640, y: 620 });
+    const inp = botInput(s);
+    expect(inp.fire).toBe(true);
+    expect(Math.abs(inp.aimX - 640)).toBeLessThan(25);
+  });
+
+  it('smokes a sniper that is locking onto it', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 500 };
+    spawnEnemy(s, 'sniper', { x: 640, y: 660 }, { perch: { x: 640, y: 660 }, lockTarget: 'player', lock: 0.5 });
+    const inp = botInput(s);
+    expect(inp.smoke).toBe(true);
+    expect(inp.aimY).toBeGreaterThan(500);
+  });
+
+  it('flashes a channeling jammer in range', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 480 };
+    spawnEnemy(s, 'jammer', { x: 760, y: 500 }, { channeling: true });
+    expect(botInput(s).flash).toBe(true);
+  });
+
+  it('plays a full 60s demo deterministically and scores', () => {
+    const s = simulate(cfg(5), botInput);
+    expect(s.phase).toBe('over');
+    expect(s.result!.stats.kills).toBeGreaterThan(20);
+    expect(s.result!.score).toBeGreaterThan(5000);
+    // an idle player gets overrun: the arena is genuinely threatening
+    const idle = simulate(cfg(5), () => idleInput());
+    expect(idle.result!.survived).toBe(false);
+  });
+});
+
+// ------------------------------------------------------------ leaderboard
+
+describe('booth leaderboard', () => {
+  const entry = (tag: string, score: number, at: number, partition = 'D0318-AAAA'): BoardEntry => ({
+    tag,
+    score,
+    rank: rankFor(score),
+    partition,
+    peakCombo: 10,
+    accuracy: 0.5,
+    at,
+  });
+
+  it('sorts by score desc, then earliest run, then tag', () => {
+    const sorted = sortEntries([entry('BBB', 100, 2), entry('AAA', 100, 2), entry('CCC', 500, 9), entry('DDD', 100, 1)]);
+    expect(sorted.map((e) => e.tag)).toEqual(['CCC', 'DDD', 'AAA', 'BBB']);
+  });
+
+  it('saves into the right partition, caps at top 10, and reports position', () => {
+    const store = memoryStore();
+    const { position } = saveEntry(store, entry('C9A', 99999, 10));
+    expect(position).toBe(1);
+    const board = loadBoard(store, 'D0318-AAAA');
+    expect(board.length).toBeLessThanOrEqual(BOARD_SIZE);
+    expect(board[0].tag).toBe('C9A');
+    expect(loadBoard(store, 'OTHER').some((e) => e.tag === 'C9A')).toBe(false);
+    for (let i = 0; i < 15; i++) saveEntry(store, entry('MAX', 40000 + i, 20 + i));
+    expect(loadBoard(store, 'D0318-AAAA').length).toBe(BOARD_SIZE);
+    expect(projectedPosition(store, 'D0318-AAAA', 1)).toBe(0);
+  });
+
+  it('rivals are deterministic per partition and tags sanitize to 3 chars', () => {
+    expect(rivalsFor('X')).toEqual(rivalsFor('X'));
+    expect(rivalsFor('X').length).toBeGreaterThanOrEqual(5);
+    expect(sanitizeTag('c9a!')).toBe('C9A');
+    expect(sanitizeTag('mx')).toBeNull();
+    expect(sanitizeTag(' max ')).toBe('MAX');
+  });
+
+  it('survives corrupted storage', () => {
+    const store = memoryStore();
+    store.setItem('skyline9.booth.v1', '{not json');
+    expect(loadBoard(store, 'P').length).toBeGreaterThan(0);
+  });
+
+  it('score card model reports the booth breakdown', () => {
+    const s = quiet();
+    run(s, 60 * 61);
+    const m = buildCardModel(s.result!, 'C9A');
+    expect(m.tag).toBe('C9A');
+    expect(m.headline).toBe('ZERO-BREACH PERFECT HOLD');
+    expect(m.stats.map((x) => x.label)).toContain('LOCKS BROKEN // SMOKE');
+    expect(m.score).toBe('005500');
+  });
+});
+
+// ------------------------------------------------------ CSS hygiene check
+
+describe('css anti-slop hygiene', () => {
+  const css = readFileSync(fileURLToPath(new URL('../styles.css', import.meta.url)), 'utf8');
+
+  it('uses the cabinet palette tokens', () => {
+    for (const hex of ['#0a0d12', '#10151e', '#f2f4f8', '#00aeef', '#ff3b4e', '#f5a623', '#18d49e'])
+      expect(css.toLowerCase()).toContain(hex);
+  });
+
+  it('has square corners, no glow shadows, no blur, no purple', () => {
+    const radii = [...css.matchAll(/border-radius:\s*([^;]+);/g)].map((m) => m[1].trim());
+    for (const r of radii) expect(r).toMatch(/^[0-2]px$/);
+    const shadows = [...css.matchAll(/(?:box|text)-shadow:\s*([^;]+);/g)].map((m) => m[1]);
+    // only hard inset rules (zero blur) are allowed
+    for (const s of shadows) expect(s).toMatch(/^inset\s+-?\d+(px)?\s+-?\d+(px)?\s+0\s/);
+    expect(css).not.toMatch(/backdrop-filter|filter:\s*blur|drop-shadow/);
+    expect(css.toLowerCase()).not.toMatch(/#(8b5cf6|a855f7|7c3aed|6d28d9|9333ea|c084fc|6366f1|818cf8)/);
+    expect(css).not.toMatch(/rgba?\(\s*(1[2-9]\d|2\d\d)\s*,\s*\d{1,2}\s*,\s*2[0-5]\d/); // magenta/purple rgba
+  });
+
+  it('locks the cabinet to the viewport with no scrollbars', () => {
+    expect(css).toMatch(/html,\s*body,\s*#root\s*{[^}]*overflow:\s*hidden/);
+    expect(css).toMatch(/grid-template-rows:\s*44px minmax\(0, 1fr\) 36px/);
+  });
+});
