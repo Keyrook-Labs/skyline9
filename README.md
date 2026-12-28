@@ -1,5 +1,7 @@
 # SKYLINE 9 // RELAY OVERRIDE
 
+> **Play Now (60fps Browser Arcade, 0 login):** **[https://keyrook-labs.github.io/skyline9/](https://keyrook-labs.github.io/skyline9/)** · **Custom Booth Label:** [`?event=GDC+2027`](https://keyrook-labs.github.io/skyline9/?event=GDC+2027)
+
 A 60-second top-down tactical reflex arcade game built for a **Cloud9 fan booth** at GDC or an esports LAN. Entry for the Cloud9 x JetBrains *Sky's The Limit* Hackathon 2026, Category 3 (Event Mini Game).
 
 You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`, `BRAVO`) for 60.0 seconds against five hostile archetypes. A run takes about a minute, the controls can be learned from the screen in seconds, and the crowd behind the player can read every threat from across the booth.
