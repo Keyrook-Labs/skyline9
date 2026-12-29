@@ -7,7 +7,7 @@ This page records what in the repository supports a JetBrains IDE workflow. Ever
 | File | Purpose |
 | --- | --- |
 | `.idea/runConfigurations/Dev_Server.xml` | npm run configuration **Dev Server** → `npm run dev` (Vite on http://localhost:5173) |
-| `.idea/runConfigurations/Run_Tests.xml` | npm run configuration **Run Tests** → `npm test` (Vitest, 123 tests) |
+| `.idea/runConfigurations/Run_Tests.xml` | npm run configuration **Run Tests** → `npm test` (Vitest, 141 tests) |
 | `.idea/runConfigurations/Build_Pages.xml` | npm run configuration **Build Pages** → `npm run build:pages` (static bundle in `docs/`) |
 | `.junie/guidelines.md` | Project rules for Junie and other agents: determinism, 1280×800 fit, default and colorblind palettes, match card safe area, original IP, untrusted input |
 | `.gitignore` | Ignores personal `.idea/` state but keeps `.idea/runConfigurations/` shared |
@@ -31,15 +31,18 @@ The repository keeps no IDE session logs, Junie task logs or AI chat exports, so
 > Not pinned by the repository. The shared run configurations are JetBrains npm configurations (`js.build_tools.npm`) that use the project Node interpreter.
 
 **JetBrains AI features used:**
-> None recorded. `.junie/guidelines.md` gives Junie or AI Assistant the project rules. The v2.5 changes were made with Kiro CLI, an AI coding agent run in a terminal, not with a JetBrains AI feature.
+> None recorded. `.junie/guidelines.md` gives Junie or AI Assistant the project rules. The v2.5 and v2.6 changes were made with Kiro CLI, an AI coding agent run in a terminal, not with a JetBrains AI feature.
 
 **What the JetBrains setup is used for:**
-> 1. Gate a change: **Run Tests** runs `npm test`, the 123 Vitest tests in `src/game/engine.test.ts`.
+> 1. Gate a change: **Run Tests** runs `npm test`, the 141 Vitest tests in `src/game/engine.test.ts`.
 > 2. Check a screen by hand: **Dev Server** runs `npm run dev`; the `?preview=results`, `?warm=12` and `?cb=1` URL hooks jump to the state under review.
 > 3. Ship the static bundle: **Build Pages** runs `npm run build:pages` and rewrites `docs/`.
 
 **Where the AI output needed correction (v2.5):**
 > Adding the `A11Y` dock toggle pushed the 1280×800 dock to 1319 px, so the fullscreen button and the version tag fell off screen. All unit tests still passed; a layout measurement in headless Chrome caught it, and tighter dock spacing fixed it. The rule it broke is rule 3 of `.junie/guidelines.md`.
+
+**Where the AI output needed correction (v2.6):**
+> The score pace lane made the Match Report taller, so in kiosk mode it ran past a 720 px-high window, and past 800 px when a blocked copy also showed. Unit tests passed; a layout measurement in headless Chrome caught both. The blocked-copy notice now floats over the report, and windows under 760 px get tighter padding.
 
 **Debugging / inspections / refactors done in the IDE:**
 > None recorded.

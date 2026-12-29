@@ -5,6 +5,7 @@
  * boxes) and `paintMatchCard` (2D context drawing).
  */
 import { ACT_NAMES, MODE_NAMES, actAt, comboMultiplier, formatPoints } from './engine';
+import { fitQr, qrRuns, type QrCode } from './qr';
 import { DISPLAY, MONO, PALETTE, type Palette } from './renderer';
 import type { Act, MatchResult, Rank, TelemetrySample } from './types';
 
@@ -12,6 +13,8 @@ export const CARD_W = 1200;
 export const CARD_H = 675;
 /** Every text run stays inside this frame. */
 export const CARD_SAFE = { x: 40, y: 32, w: CARD_W - 80, h: CARD_H - 64 } as const;
+/** Side of the white challenge QR tile: 4px modules for a V4 symbol and its quiet zone. */
+export const CARD_QR = 164;
 
 export type CardTone = 'chalk' | 'blue' | 'mint' | 'amber' | 'crimson';
 
@@ -88,6 +91,8 @@ export interface CardOptions {
   replay: string;
   /** YYYY-MM-DD */
   date: string;
+  /** Challenge URL the QR tile carries. */
+  link: string;
 }
 
 export interface CardHeroStat {
@@ -181,6 +186,8 @@ export interface MatchCardLayout {
   pilot: Box;
   actBar: Box[];
   plates: Box[];
+  /** White QR tile, quiet zone included, with `px`-sized modules; null when the link is too long to scan. */
+  qr: (Box & { px: number; code: QrCode }) | null;
   spark: Box;
   /** The part of `spark` below the act labels: every curve, bar and marker lives here. */
   plot: Box;
@@ -266,7 +273,7 @@ export function layoutMatchCard(m: MatchCardModel, measure: Measure, palette: Pa
   const actBar: Box[] = [0, 1, 2].map((i) => ({ x: X + i * (seg + 6), y: 346, w: seg, h: 8 }));
 
   // precision / parry / chain
-  const plates: Box[] = [0, 1, 2].map((i) => ({ x: X + i * 256, y: 364, w: 248, h: 112 }));
+  const plates: Box[] = [0, 1, 2].map((i) => ({ x: X + i * 256, y: 364, w: 248, h: 104 }));
   const hero: Array<[string, CardHeroStat, CardTone]> = [
     ['PRECISION', m.precision, 'blue'],
     ['PARRY', m.parry, 'mint'],
@@ -275,16 +282,21 @@ export function layoutMatchCard(m: MatchCardModel, measure: Measure, palette: Pa
   hero.forEach(([label, stat, tone], i) => {
     const p = plates[i];
     const key = label.toLowerCase();
-    text(`${key}.label`, label, p.x + 18, p.y + 28, { size: 13, color: toneColor(tone, palette), tracking: 3 });
-    text(`${key}.value`, stat.value, p.x + 18, p.y + 76, { size: 46, maxW: p.w - 32 });
-    text(`${key}.detail`, stat.detail, p.x + 18, p.y + 99, { size: 11, weight: 500, color: DIM, maxW: p.w - 30 });
+    text(`${key}.label`, label, p.x + 18, p.y + 26, { size: 13, color: toneColor(tone, palette), tracking: 3 });
+    text(`${key}.value`, stat.value, p.x + 18, p.y + 71, { size: 46, maxW: p.w - 32 });
+    text(`${key}.detail`, stat.detail, p.x + 18, p.y + 93, { size: 11, weight: 500, color: DIM, maxW: p.w - 30 });
   });
 
+  // challenge QR, bottom right; the sparkline and footer make room for it
+  const fit = fitQr(m.link, CARD_QR);
+  const qr = fit && { x: R - CARD_QR, y: CARD_SAFE.y + CARD_SAFE.h - CARD_QR, w: CARD_QR, h: CARD_QR, px: fit.px, code: fit.code };
+  const right = qr ? qr.x - 20 : R;
+
   // 60-second score / threat sparkline
-  const spark: Box = { x: L, y: 512, w: R - L, h: 84 };
+  const spark: Box = { x: L, y: 512, w: right - L, h: 84 };
   text('sparkTitle', '60-SECOND SCORE / THREAT', L, 502, { size: 12, tracking: 2 });
   const swatches: MatchCardLayout['swatches'] = [];
-  let lx = R;
+  let lx = right;
   const legend: Array<[MatchCardLayout['swatches'][number]['kind'], string]> = [
     ['breach', 'BREACH'],
     ['parry', 'PARRY'],
@@ -318,8 +330,15 @@ export function layoutMatchCard(m: MatchCardModel, measure: Measure, palette: Pa
   for (const [label, x, align] of axis) text(`axis.${label}`, label, x, 611, { size: 10, weight: 500, color: FAINT, align });
 
   // footer: the rest of the line-up and how to replay it
-  text('footline', m.footline, L, 636, { size: 13, weight: 600, color: DIM, maxW: 600 });
-  text('replay', `BEAT THIS RUN  ›  ?seed=${m.replay}`, R, 636, { size: 14, color: palette.amber, align: 'right', maxW: 440 });
+  const footline = text('footline', m.footline, L, 636, { size: 13, weight: 600, color: DIM, maxW: 600 });
+  const scan = qr && text('scan', 'SCAN CHALLENGE ›', right, 636, { size: 14, color: palette.blue, align: 'right', tracking: 1 });
+  const replayEnd = scan ? scan.box.x - 24 : R;
+  text('replay', `BEAT THIS RUN  ›  ?seed=${m.replay}`, replayEnd, 636, {
+    size: 14,
+    color: palette.amber,
+    align: 'right',
+    maxW: Math.min(440, replayEnd - footline.box.x - footline.box.w - 24),
+  });
 
   return {
     width: CARD_W,
@@ -330,6 +349,7 @@ export function layoutMatchCard(m: MatchCardModel, measure: Measure, palette: Pa
     pilot,
     actBar,
     plates,
+    qr,
     spark,
     plot,
     line,
@@ -483,6 +503,18 @@ function paintSpark(g: CanvasRenderingContext2D, L: MatchCardLayout, C: Palette)
   g.fillRect(last.x - 4, last.y - 3, 6, 6);
 }
 
+/** Carbon modules on a white tile: phone cameras need the contrast in either palette. */
+function paintQr(g: CanvasRenderingContext2D, qr: NonNullable<MatchCardLayout['qr']>, C: Palette): void {
+  g.fillStyle = 'rgba(0,0,0,0.5)';
+  g.fillRect(qr.x + 6, qr.y + 6, qr.w, qr.h);
+  g.fillStyle = '#ffffff';
+  g.fillRect(qr.x, qr.y, qr.w, qr.h);
+  // whole-pixel modules, centred: any leftover only widens the quiet zone
+  const inset = Math.floor((qr.w - qr.code.size * qr.px) / 2);
+  g.fillStyle = C.carbon;
+  for (const run of qrRuns(qr.code)) g.fillRect(qr.x + inset + run.x * qr.px, qr.y + inset + run.y * qr.px, run.w * qr.px, qr.px);
+}
+
 /** Text runs that get a solid 3D side: id → depth in px. */
 const EXTRUDE: Record<string, number> = { title: 3, rank: 8, score: 6, peakNum: 6 };
 
@@ -510,6 +542,7 @@ export function paintMatchCard(g: CanvasRenderingContext2D, m: MatchCardModel, L
   const tones = [C.blue, C.mint, C.amber];
   L.plates.forEach((p, i) => plate(g, p, tones[i]));
   paintSpark(g, L, C);
+  if (L.qr) paintQr(g, L.qr, C);
   for (const s of L.swatches) {
     g.fillStyle = s.kind === 'score' ? C.blue : s.kind === 'parry' ? C.mint : C.crimson;
     if (s.kind === 'score') g.fillRect(s.x, s.y - 1, 11, 2.5);

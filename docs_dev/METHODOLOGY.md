@@ -16,7 +16,7 @@ The design choices follow from these constraints:
 | Readable from two metres | 7-colour palette with fixed meanings: blue = you and your relays, crimson = hostile, amber = bonus or warning, mint = a counter landed, chalk = neutral. No hue is used decoratively. |
 | No reading required | Shape-first enemies (chevron, diamond, hex ring, kite + shield arc). Telegraphs are geometric: the sniper's laser band narrows from 18 px to 2 px over 1.3 s, so the watching crowd can feel the timing. |
 | Short sessions with a skill ceiling | Combo tiers (×2 / ×3 / ×4) unlock a piercing railshot at ×3, so a good player's last 15 seconds look visibly different from a beginner's. |
-| A public, comparable result | A Daily Seed shared by every cabinet, `?seed=` challenge links for head-to-head play, a local Top 5 ladder per event and seed, a live split against the #1 run (§6), and a downloadable 1200×675 result card. |
+| A public, comparable result | A Daily Seed shared by every cabinet, `?seed=` challenge links for head-to-head play, a scan-to-challenge QR (§8), a local Top 5 ladder per event and seed, a live split against the #1 run (§6), and a downloadable 1200×675 result card. |
 | Not every player sees red against green | Accessibility mode (§7): Okabe-Ito hues, hostile shapes told apart by corner count, a bold reticle and reduced motion, one key or `?cb=1` away. |
 | Booth staff aren't developers | `?booth=1` opens the broadcast attract layout with Kiosk Mode on: dev chrome is hidden and the cabinet returns to attract after 20 s idle. `K` toggles Kiosk Mode, `F` goes fullscreen. Audio starts only after a user gesture, and the demo bot never makes sound. |
 
@@ -121,6 +121,7 @@ A rank target tells a player how far they have to go. A split against the curren
 - **When there is a ghost.** Only on a seeded ladder (Daily or `?seed=` challenge) whose #1 entry has a trace. Open Play shares one ladder across random seeds, so a split there would compare different waves. In both cases, and for entries saved before v2.5, the cell shows the Next-Rank `RANK PACE` ladder.
 - **Fixed at drop-in.** The ghost is read once when the match starts, so locking your own initials never swaps the target under your final split.
 - **Storage.** Traces are kept only for the Top 5 of each ladder; ranks 6–50 keep their score without one. Stored traces are untrusted: anything other than 1–61 finite, non-negative numbers is dropped, and the row stays.
+- **On the report.** The HUD split is gone the moment the match ends, so the Match Report keeps the whole race: your score curve and the ghost's (dashed) on one scale, topped by the higher of the two, plus a strip marking each second as ahead or behind. Scrubbing reads `Δ` at that second. A run overrun mid-second is compared at the next whole second, the same rule the trace is stored with, so a replay of the #1 run reads `±0` at every second, early losses included.
 
 ## 7. Accessibility mode
 
@@ -142,3 +143,13 @@ Colour is never the only cue:
 - the reticle is a thick white cross on a black keyline with heavier ability arcs.
 
 Reduced motion keeps 20% of the camera shake, removes the multi-kill flash, the clutch and critical-relay throbbing, the flash-pulse and thruster flicker and every CSS and canvas blink. Cues that used to blink stay lit.
+
+## 8. Challenge QR
+
+A link on a booth screen or in a shared image is only useful if a fan can open it without typing. The Match Report and the result card therefore carry the run's challenge link as a QR code.
+
+- **What it encodes.** `?seed=…&event=…` on the cabinet's own address when a phone can reach it. From `file:`, `localhost`, a bare machine name or a private network address it uses the public build instead. The longest link a sanitized seed and event label can produce on that build is about 140 bytes.
+- **Encoder.** `qr.ts` follows ISO/IEC 18004: byte mode, versions 1–40, levels L and M, Reed-Solomon over GF(256) with polynomial `0x11D`, block interleaving, finder, timing, alignment, format and version patterns, and all eight masks scored with the four penalty rules.
+- **Level and size.** A bigger module scans from further away, so the encoder takes level M unless L allows a larger whole-pixel module in the same box. The standard link becomes V5-M at 3 px per module in the 135 px report tile and V4-L at 4 px in the 164 px card tile. If a module would be under 2 px, no code is drawn.
+- **Contrast.** Carbon on white with at least 4 quiet modules on every side, in the default and the accessibility palette.
+- **Verification.** The unit tests read challenge-link symbols (versions 1–10, every mask, both levels) back with a separate decoder that checks both format copies, requires zero Reed-Solomon syndromes in every block and checks terminator and padding. One symbol is pinned module for module to Apple's CoreImage encoder, and version capacities are checked up to V40. The suite has 141 tests.

@@ -18,11 +18,13 @@ import { ArcadeAudio, lockBreakFreq, tierRootFreq } from './audio';
 import { attractKeyStarts, boothFlag, dialInitials, resultsKey, type DialMove } from './booth';
 import {
   SEED_CODE_MAX,
+  PUBLIC_PLAY_URL,
   challengePartition,
   challengeSeed,
   challengeUrl,
   runCode,
   sanitizeSeedCode,
+  scanUrl,
 } from './challenge';
 import {
   ACT_STINGERS,
@@ -55,7 +57,7 @@ import {
   releasedButtons,
   type PadLike,
 } from './gamepad';
-import { TRACE_MAX, ghostFor, liveSplit, scoreTrace, splitDelta } from './ghost';
+import { TRACE_MAX, ghostFor, liveSplit, scoreTrace, splitDelta, type Ghost } from './ghost';
 import {
   BOARD_SIZE,
   DEFAULT_EVENT_LABEL,
@@ -89,6 +91,7 @@ import {
   CARD_H,
   CARD_SAFE,
   CARD_W,
+  CARD_QR,
   buildMatchCard,
   cardFilename,
   debriefStats,
@@ -101,7 +104,8 @@ import {
   type Box,
   type Measure,
 } from './matchCard';
-import { TICK_BAND, eventTotals, readoutAt, sampleAt, sparkline, tickLaneY, toPath } from './telemetry';
+import { QR_QUIET, encodeQr, fitQr, reedSolomon } from './qr';
+import { TICK_BAND, eventTotals, readoutAt, sampleAt, scorePace, sparkline, tickLaneY, toPath } from './telemetry';
 import type { Act, GameEvent, GameState, InputFrame, MatchResult, TelemetrySample, Vec } from './types';
 
 const cfg = (seed = 1234) => makeConfig({ seed, seedLabel: 'TEST', mode: 'open' });
@@ -834,7 +838,7 @@ const worstCase = (): MatchResult => ({
 const measure: Measure = (font, text) => [...text].length * Number(/(\d+)px/.exec(font)![1]) * 0.62;
 
 const card = (r: MatchResult, tag = 'C9X', event = 'GDC 2027', replay = 'C9-GDC27') =>
-  buildMatchCard(r, { tag, event, replay, date: '2027-03-18' });
+  buildMatchCard(r, { tag, event, replay, date: '2027-03-18', link: scanUrl(PUBLIC_PLAY_URL, replay, event) });
 
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
@@ -1922,5 +1926,378 @@ describe('accessibility mode (?cb=1 / A11Y toggle)', () => {
     expect(painted).toContain(CB_PALETTE.crimson.toLowerCase());
     for (const stock of ['#00aeef', '0,174,239', '#ff3b4e', '255,59,78', '#18d49e', '#f5a623', '#6ad5ff'])
       expect(painted, stock).not.toContain(stock);
+  });
+});
+
+// ------------------------------------------------------------ challenge QR
+
+/** GF(256) log tables, built independently of the encoder's shift-and-add multiply. */
+const GF_EXP = new Uint8Array(512);
+const GF_LOG = new Uint8Array(256);
+for (let i = 0, x = 1; i < 255; i++) {
+  GF_EXP[i] = GF_EXP[i + 255] = x;
+  GF_LOG[x] = i;
+  x <<= 1;
+  if (x & 0x100) x ^= 0x11d;
+}
+/** A received block evaluated at α⁰..α^(n−1): all zero for a valid codeword. */
+const syndromes = (block: number[], n: number) =>
+  Array.from({ length: n }, (_, i) => block.reduce((acc, c) => (acc ? GF_EXP[GF_LOG[acc] + i] : 0) ^ c, 0));
+
+/** ISO/IEC 18004 Table 9, versions 1–10: [ECC per block, blocks, data each, long blocks (one more codeword)]. */
+const BLOCK_TABLE: Record<'L' | 'M', Array<[number, number, number, number]>> = {
+  L: [[7, 1, 19, 0], [10, 1, 34, 0], [15, 1, 55, 0], [20, 1, 80, 0], [26, 1, 108, 0], [18, 2, 68, 0], [20, 2, 78, 0], [24, 2, 97, 0], [30, 2, 116, 0], [18, 2, 68, 2]],
+  M: [[10, 1, 16, 0], [16, 1, 28, 0], [26, 1, 44, 0], [18, 2, 32, 0], [24, 2, 43, 0], [16, 4, 27, 0], [18, 4, 31, 0], [22, 2, 38, 2], [22, 3, 36, 2], [26, 4, 43, 1]],
+};
+const ALIGNMENT = [[], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+/** ISO/IEC 18004 format strings for masks 0..7, and version strings for V7..V10. */
+const FORMAT: Record<'L' | 'M', string[]> = {
+  L: ['111011111000100', '111001011110011', '111110110101010', '111100010011101', '110011000101111', '110001100011000', '110110001000001', '110100101110110'],
+  M: ['101010000010010', '101000100100101', '101111001111100', '101101101001011', '100010111111001', '100000011001110', '100111110010111', '100101010100000'],
+};
+const VERSION_INFO: Record<number, string> = { 7: '000111110010010100', 8: '001000010110111100', 9: '001001101010011001', 10: '001010010011010011' };
+/** Data mask conditions in the standard's (row i, column j) form. */
+const ISO_MASKS: Array<(i: number, j: number) => boolean> = [
+  (i, j) => (i + j) % 2 === 0,
+  (i) => i % 2 === 0,
+  (_i, j) => j % 3 === 0,
+  (i, j) => (i + j) % 3 === 0,
+  (i, j) => (Math.floor(i / 2) + Math.floor(j / 3)) % 2 === 0,
+  (i, j) => ((i * j) % 2) + ((i * j) % 3) === 0,
+  (i, j) => (((i * j) % 2) + ((i * j) % 3)) % 2 === 0,
+  (i, j) => (((i + j) % 2) + ((i * j) % 3)) % 2 === 0,
+];
+
+/** Both copies of the 15-bit format word, most significant bit first. */
+function formatStrings(modules: Uint8Array, size: number): [string, string] {
+  const at = (x: number, y: number) => modules[y * size + x];
+  const first: Array<[number, number]> = [[8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8], [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8]];
+  const second = Array.from({ length: 15 }, (_, i): [number, number] => (i < 8 ? [size - 1 - i, 8] : [8, size - 15 + i]));
+  const read = (cells: Array<[number, number]>) => cells.map(([x, y]) => at(x, y)).reverse().join('');
+  return [read(first), read(second)];
+}
+
+/**
+ * Strict reader for a V1–V10 byte-mode symbol: checks the format copies, unmasks, walks the zigzag,
+ * requires zero syndromes in every block, then parses the stream including terminator and padding.
+ */
+function decodeQr(modules: Uint8Array, size: number): string {
+  const v = (size - 17) / 4;
+  const [a, b] = formatStrings(modules, size);
+  if (a !== b) throw new Error('format copies differ');
+  const ecc = (['L', 'M'] as const).find((l) => FORMAT[l].includes(a));
+  if (!ecc) throw new Error(`unknown format ${a}`);
+  const mask = FORMAT[ecc].indexOf(a);
+  const centres = ALIGNMENT[v - 1];
+  const last = centres[centres.length - 1];
+  const reserved = (x: number, y: number) =>
+    x === 6 ||
+    y === 6 ||
+    (x < 9 && y < 9) ||
+    (x >= size - 8 && y < 9) ||
+    (x < 9 && y >= size - 8) ||
+    centres.some((cx) => centres.some((cy) => !(cx === 6 && cy === 6) && !(cx === 6 && cy === last) && !(cx === last && cy === 6) && Math.abs(x - cx) <= 2 && Math.abs(y - cy) <= 2)) ||
+    (v >= 7 && ((x >= size - 11 && y < 6) || (y >= size - 11 && x < 6)));
+
+  const bits: number[] = [];
+  for (let right = size - 1, up = true; right > 0; right -= 2, up = !up) {
+    if (right === 6) right--;
+    for (let k = 0; k < size; k++) {
+      const y = up ? size - 1 - k : k;
+      for (const x of [right, right - 1]) if (!reserved(x, y)) bits.push(modules[y * size + x] ^ (ISO_MASKS[mask](y, x) ? 1 : 0));
+    }
+  }
+  const byte = (from: number[], at: number) => from.slice(at * 8, at * 8 + 8).reduce((n, bit) => (n << 1) | bit, 0);
+
+  const [eccLength, shortCount, dataLength, longCount] = BLOCK_TABLE[ecc][v - 1];
+  const count = shortCount + longCount;
+  const blocks: number[][] = Array.from({ length: count }, () => []);
+  let at = 0;
+  for (let i = 0; i <= dataLength; i++)
+    for (let n = 0; n < count; n++) if (i < dataLength + (n < shortCount ? 0 : 1)) blocks[n].push(byte(bits, at++));
+  const data = blocks.flatMap((block) => block);
+  for (let i = 0; i < eccLength; i++) for (const block of blocks) block.push(byte(bits, at++));
+  for (const block of blocks) if (syndromes(block, eccLength).some((x) => x !== 0)) throw new Error('non-zero syndrome');
+
+  const stream = data.flatMap((c) => Array.from({ length: 8 }, (_, i) => (c >> (7 - i)) & 1));
+  let p = 0;
+  const read = (n: number) => stream.slice(p, (p += n)).reduce((x, bit) => (x << 1) | bit, 0);
+  if (read(4) !== 0b0100) throw new Error('not byte mode');
+  const bytes = Uint8Array.from({ length: read(v < 10 ? 8 : 16) }, () => read(8));
+  if (read(Math.min(4, stream.length - p)) !== 0 || read((8 - (p % 8)) % 8) !== 0) throw new Error('bad terminator');
+  for (let pad = 0xec; p < stream.length; pad = pad === 0xec ? 0x11 : 0xec) if (read(8) !== pad) throw new Error('bad padding');
+  return new TextDecoder().decode(bytes);
+}
+
+const CANONICAL = 'https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027';
+/** Apple CoreImage's level M symbol for the bare play URL: an independent reference encoder. */
+const APPLE_V3 = [
+  '11111110111101001111101111111',
+  '10000010110001001100001000001',
+  '10111010001011001010101011101',
+  '10111010110011100100001011101',
+  '10111010011110111111001011101',
+  '10000010001111101011001000001',
+  '11111110101010101010101111111',
+  '00000000110000001101000000000',
+  '10110111010110011110001001011',
+  '11011100001111101111011110001',
+  '01101010110010101100011110110',
+  '01100101011001101000010000001',
+  '11000011000101001100100101100',
+  '11000000101001111111001000111',
+  '01011011101000100011010100111',
+  '10100101010100100001001000010',
+  '01110111011010110010110011010',
+  '01011100000010010000100101110',
+  '10101111110101111110111110100',
+  '00011000011111110100111000100',
+  '01010010100111100101111111100',
+  '00000000110110001110100011111',
+  '11111110110000101011101011010',
+  '10000010110111110000100011001',
+  '10111010001110000100111110111',
+  '10111010111010010000100111001',
+  '10111010100001000000100100101',
+  '10000010011000101000101101010',
+  '11111110100101010011110110010',
+];
+
+describe('challenge QR encoder (ISO/IEC 18004, byte mode)', () => {
+  const rows = (modules: Uint8Array, size: number) => Array.from({ length: size }, (_, y) => modules.slice(y * size, (y + 1) * size).join(''));
+
+  it('computes the textbook Reed-Solomon codewords', () => {
+    const data = [32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17];
+    const ecc = reedSolomon(data, 10);
+    expect(ecc).toEqual([196, 35, 39, 119, 235, 215, 231, 226, 93, 23]);
+    expect(syndromes([...data, ...ecc], 10)).toEqual(new Array(10).fill(0));
+    expect(syndromes([...data.slice(1), 0, ...ecc], 10).some((x) => x !== 0)).toBe(true);
+  });
+
+  it('matches Apple CoreImage module for module, mask choice included', () => {
+    const code = encodeQr('https://keyrook-labs.github.io/skyline9/')!;
+    expect([code.version, code.ecc, code.mask, code.size]).toEqual([3, 'M', 3, 29]);
+    expect(rows(code.modules, code.size)).toEqual(APPLE_V3);
+  });
+
+  it('picks the smallest version whose capacity holds the payload, up to V40', () => {
+    // byte capacities from ISO/IEC 18004 Table 7
+    const table = [['M', 14, 1], ['M', 15, 2], ['L', 17, 1], ['L', 18, 2], ['L', 78, 4], ['M', 84, 5], ['M', 85, 6], ['M', 122, 7], ['L', 271, 10], ['M', 2331, 40], ['L', 2953, 40]] as const;
+    for (const [ecc, bytes, version] of table) {
+      const code = encodeQr('a'.repeat(bytes), ecc, 0)!;
+      const size = 17 + 4 * version;
+      expect([code.version, code.size, code.modules.length], `${ecc} ${bytes}`).toEqual([version, size, size * size]);
+    }
+    expect([encodeQr('a'.repeat(2332), 'M'), encodeQr('a'.repeat(2954), 'L')]).toEqual([null, null]);
+  });
+
+  it('draws finders, separators, timing, alignment and the dark module where a scanner looks', () => {
+    const finder = ['11111110', '10000010', '10111010', '10111010', '10111010', '10000010', '11111110', '00000000'];
+    for (const length of [10, 69, 120, 200]) {
+      const { modules, size } = encodeQr('x'.repeat(length))!;
+      const at = (x: number, y: number) => modules[y * size + x];
+      const square = (x0: number, y0: number, dx: number, dy: number) =>
+        finder.map((_, r) => finder[0].split('').map((__, c) => at(x0 + dx * c, y0 + dy * r)).join(''));
+      expect(square(0, 0, 1, 1)).toEqual(finder);
+      expect(square(size - 1, 0, -1, 1)).toEqual(finder);
+      expect(square(0, size - 1, 1, -1)).toEqual(finder);
+      for (let i = 8; i < size - 8; i++) expect([at(i, 6), at(6, i)]).toEqual([1 - (i % 2), 1 - (i % 2)]);
+      expect(at(8, size - 8)).toBe(1);
+      if (size > 21) {
+        const c = size - 7; // bottom-right alignment pattern
+        expect(Array.from({ length: 5 }, (_, r) => Array.from({ length: 5 }, (__, k) => at(c - 2 + k, c - 2 + r)).join(''))).toEqual(['11111', '10001', '10101', '10001', '11111']);
+      }
+    }
+  });
+
+  it('writes the level and mask in both format copies, and the version block from V7', () => {
+    for (const ecc of ['L', 'M'] as const)
+      for (let mask = 0; mask < 8; mask++) {
+        const { modules, size } = encodeQr(CANONICAL, ecc, mask)!;
+        expect(formatStrings(modules, size), `${ecc}${mask}`).toEqual([FORMAT[ecc][mask], FORMAT[ecc][mask]]);
+      }
+    for (const [length, version] of [[120, 7], [150, 8], [180, 9], [210, 10]]) {
+      const { modules, size, version: v } = encodeQr('v'.repeat(length))!;
+      expect(v).toBe(version);
+      const bit = (i: number) => [size - 11 + (i % 3), Math.floor(i / 3)] as const;
+      const read = (transpose: boolean) =>
+        Array.from({ length: 18 }, (_, i) => bit(17 - i)).map(([x, y]) => (transpose ? modules[x * size + y] : modules[y * size + x])).join('');
+      expect([read(false), read(true)], `V${version}`).toEqual([VERSION_INFO[version], VERSION_INFO[version]]);
+    }
+  });
+
+  it('decodes back with zero syndromes in every block, for every mask and level', () => {
+    const links = [
+      CANONICAL,
+      scanUrl('http://localhost:5173/', runCode(0xdeadbeef), null),
+      scanUrl(PUBLIC_PLAY_URL, 'W'.repeat(SEED_CODE_MAX), '#'.repeat(EVENT_LABEL_MAX)), // every label glyph percent-encoded
+      'https://x.test/?event=SKY\u2019S', // UTF-8 payload
+      'https://x.test/' + 'long-path/'.repeat(19),
+    ];
+    for (const link of links)
+      for (const ecc of ['L', 'M'] as const)
+        for (const mask of [0, 1, 2, 3, 4, 5, 6, 7, undefined]) {
+          const code = encodeQr(link, ecc, mask)!;
+          expect(decodeQr(code.modules, code.size), `${ecc}${mask} ${link}`).toBe(link);
+        }
+    // the reader is strict: flipping one data module breaks a syndrome
+    const code = encodeQr(CANONICAL)!;
+    code.modules[code.size * code.size - 1] ^= 1;
+    expect(() => decodeQr(code.modules, code.size)).toThrow('non-zero syndrome');
+  });
+
+  it('is deterministic, and another seed gives another symbol', () => {
+    expect(encodeQr(CANONICAL)).toEqual(encodeQr(CANONICAL));
+    expect(encodeQr(CANONICAL.replace('GDC27', 'GDC28'))!.modules).not.toEqual(encodeQr(CANONICAL)!.modules);
+  });
+
+  it('prefers level M, drops to L only for bigger modules, and gives up before they get unreadable', () => {
+    const report = fitQr(CANONICAL, 135)!;
+    expect([report.code.version, report.code.ecc, report.px]).toEqual([5, 'M', 3]);
+    const printed = fitQr(CANONICAL, CARD_QR)!;
+    expect([printed.code.version, printed.code.ecc, printed.px]).toEqual([4, 'L', 4]);
+    expect(fitQr('x'.repeat(1500), 135)).toBeNull();
+    expect(fitQr('x'.repeat(3000), 135)).toBeNull();
+  });
+});
+
+describe('scan links', () => {
+  it('keeps a public page and drops its dev hooks', () => {
+    expect(scanUrl('https://keyrook-labs.github.io/skyline9/?qa&warm=3&booth=1#x', 'C9-GDC27', 'GDC 2027')).toBe(CANONICAL);
+    expect(scanUrl('https://fans.example.com/play/', 'C9-GDC27', null)).toBe('https://fans.example.com/play/?seed=C9-GDC27');
+    expect(scanUrl('http://203.0.113.9/', 'C9', null)).toBe('http://203.0.113.9/?seed=C9');
+  });
+
+  it('sends a phone to the public build when the cabinet runs from disk, localhost or the LAN', () => {
+    for (const local of [
+      'http://localhost:5173/',
+      'http://127.0.0.1:18410/?booth=1',
+      'file:///Volumes/USB/skyline9/docs/index.html',
+      'http://192.168.1.20:8080/',
+      'http://10.0.0.4/',
+      'http://172.20.1.1/',
+      'http://169.254.7.7/',
+      'http://booth-pc:8080/',
+      'http://booth.local/',
+      'http://[::1]:5173/',
+    ])
+      expect(scanUrl(local, 'C9-GDC27', 'GDC 2027'), local).toBe(CANONICAL);
+  });
+});
+
+describe('match card challenge QR', () => {
+  /** Paint the card and record every rectangle with the fill in force. */
+  const paint = (m: ReturnType<typeof card>, palette: typeof PALETTE | typeof CB_PALETTE) => {
+    const rects: Array<Box & { fill: unknown }> = [];
+    const state: Record<string | symbol, unknown> = {};
+    const g = new Proxy(state, {
+      get: (t, k) =>
+        k in t ? t[k] : k === 'fillRect' ? (x: number, y: number, w: number, h: number) => rects.push({ x, y, w, h, fill: t.fillStyle }) : () => ({ addColorStop: () => undefined }),
+    }) as unknown as CanvasRenderingContext2D;
+    const L = layoutMatchCard(m, measure, palette);
+    paintMatchCard(g, m, L, palette);
+    return { L, rects };
+  };
+
+  it('seats a white tile bottom right, clear of every text, panel and plot mark', () => {
+    for (const m of extremes()) {
+      const L = layoutMatchCard(m, measure);
+      const qr = L.qr!;
+      expect([qr.w, qr.h]).toEqual([CARD_QR, CARD_QR]);
+      expect(inside(qr, CARD_SAFE)).toBe(true);
+      for (const b of [...L.texts.map((t) => t.box), ...L.plates, L.spark, L.badge, L.crest, L.pilot, ...L.actBar]) expect(overlaps(b, qr)).toBe(false);
+      expect(L.texts.find((t) => t.id === 'scan')!.text).toBe('SCAN CHALLENGE ›');
+    }
+  });
+
+  it('paints a quiet zone and a scannable symbol, standard and A11Y alike', () => {
+    for (const palette of [PALETTE, CB_PALETTE]) {
+      const m = card(simulate(cfg(5), botInput).result!);
+      const { L, rects } = paint(m, palette);
+      const qr = L.qr!;
+      const tile = rects.findIndex((r) => r.fill === '#ffffff' && r.x === qr.x && r.y === qr.y && r.w === qr.w && r.h === qr.h);
+      expect(tile).toBeGreaterThan(-1);
+      const later = rects.slice(tile + 1).filter((r) => overlaps(r, qr));
+      // only carbon modules land on the tile, and none inside the 4-module quiet zone
+      const q = QR_QUIET * qr.px;
+      for (const r of later) {
+        expect(r.fill).toBe(palette.carbon);
+        expect(inside(r, { x: qr.x + q, y: qr.y + q, w: qr.w - 2 * q, h: qr.h - 2 * q })).toBe(true);
+      }
+      // rebuild the symbol from the painted pixels and read it back
+      const { size } = qr.code;
+      const inset = Math.floor((qr.w - size * qr.px) / 2);
+      const painted = new Uint8Array(size * size);
+      for (const r of later)
+        for (let i = 0; i < r.w / qr.px; i++) painted[((r.y - qr.y - inset) / qr.px) * size + (r.x - qr.x - inset) / qr.px + i] = 1;
+      expect(decodeQr(painted, size)).toBe(m.link);
+      expect(m.link).toBe('https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027');
+    }
+  });
+
+  it('keeps the full-width sparkline when a link is too long to scan', () => {
+    const m = { ...card(worstCase()), link: `https://x.test/${'a'.repeat(3000)}` };
+    const { L, rects } = paint(m, PALETTE);
+    expect(L.qr).toBeNull();
+    expect(L.spark.x + L.spark.w).toBe(CARD_W - 64);
+    expect(L.texts.some((t) => t.id === 'scan')).toBe(false);
+    expect(rects.some((r) => r.fill === '#ffffff' && r.w === CARD_QR)).toBe(false);
+  });
+});
+
+// ------------------------------------------------------ report ghost pace
+
+describe('match report ghost pace vs #1', () => {
+  /** A run scoring 100 points a second, and a #1 that led at 20 s and trailed at 45 s. */
+  const mine = Array.from({ length: 61 }, (_, t): TelemetrySample => ({ ...at(t, t * 100), avgRelay: 25, combo: 8 }));
+  const trace = mine.map((s) => s.score);
+  trace[20] = 2680;
+  trace[45] = 3080;
+  const nov: Ghost = { tag: 'NOV', trace };
+
+  it('reads the split at the hovered second: ahead, behind and tied', () => {
+    expect(readoutAt(mine, 45, nov)!.text).toBe('T+45s · +1,420 vs #1 NOV · RELAYS 25% · COMBO ×8');
+    expect(readoutAt(mine, 20, nov)!.text).toBe('T+20s · \u2212680 vs #1 NOV · RELAYS 25% · COMBO ×8');
+    expect(readoutAt(mine, 30, nov)!.text).toBe('T+30s · \u00b10 vs #1 NOV · RELAYS 25% · COMBO ×8');
+    expect([45, 20, 30].map((i) => readoutAt(mine, i, nov)!.split.status)).toEqual(['ahead', 'behind', 'tied']);
+    expect(readoutAt(mine, 45, nov)!.parts.map((p) => p.tone)).toEqual(['time', 'ahead', 'relay', 'mult']);
+  });
+
+  it('leaves the split out without a trace', () => {
+    for (const none of [null, undefined, { tag: 'NOV', trace: [] }]) {
+      const r = readoutAt(mine, 45, none)!;
+      expect(r.split.status).toBe('no-trace');
+      expect(r.text).toBe('T+45s · RELAYS 25% · COMBO ×8');
+    }
+    const pace = scorePace(mine, null, 1000, 40);
+    expect([pace.rival, pace.lead, pace.peak]).toEqual([null, [], 6000]);
+    expect(pace.you).toHaveLength(61);
+  });
+
+  it('draws both runs on one scale and marks the seconds ahead or behind', () => {
+    const faster = { tag: 'ACE', trace: mine.map((s) => s.score * 2) };
+    const pace = scorePace(mine, faster.trace, 1000, 40, 60, 5);
+    expect(pace.peak).toBe(12_000);
+    expect([pace.you[0], pace.you[60], pace.rival![60]]).toEqual([{ x: 0, y: 35 }, { x: 1000, y: 20 }, { x: 1000, y: 5 }]);
+    expect(pace.lead).toHaveLength(60);
+    expect(new Set(pace.lead.map((l) => l.status))).toEqual(new Set(['behind']));
+    // only the two seconds that differ get a span, one each way
+    const split = scorePace(mine, trace, 1000, 40);
+    expect(split.lead.map((l) => [Math.round((l.x1 * 60) / 1000), l.status])).toEqual([[20, 'behind'], [45, 'ahead']]);
+  });
+
+  it('holds a short #1 trace at its final score to 60 s', () => {
+    const pace = scorePace(mine, [0, 500, 1800], 1000, 40);
+    expect(pace.rival).toHaveLength(4);
+    expect(pace.rival![3]).toEqual({ x: 1000, y: pace.rival![2].y });
+    expect(readoutAt(mine, 60, { tag: 'OUT', trace: [0, 500, 1800] })!.split.delta).toBe(4200);
+  });
+
+  it('reads ±0 at every second against its own trace, an early overrun included', () => {
+    for (const r of [simulate(cfg(9001), botInput).result!, simulate(cfg(5), () => idleInput()).result!]) {
+      const self = { tag: 'NOV', trace: scoreTrace(r.timeline) };
+      r.timeline.forEach((_, i) => expect(readoutAt(r.timeline, i, self)!.split.status).toBe('tied'));
+      expect(scorePace(r.timeline, self.trace, 1018, 40).lead).toEqual([]);
+    }
   });
 });

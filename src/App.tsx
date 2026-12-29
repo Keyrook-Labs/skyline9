@@ -5,7 +5,7 @@ import { loadA11y, saveA11y } from './game/a11y';
 import { wallsClear } from './game/arena';
 import { ArcadeAudio } from './game/audio';
 import { attractKeyStarts, boothFlag, dialInitials, resultsKey, type DialMove } from './game/booth';
-import { challengePartition, challengeSeed, challengeUrl, runCode } from './game/challenge';
+import { challengePartition, challengeSeed, challengeUrl, runCode, scanUrl } from './game/challenge';
 import {
   ACT_NAMES,
   DT,
@@ -40,12 +40,14 @@ import {
   eventTotals,
   readoutAt,
   sampleAt,
+  scorePace,
   sparkline,
   tickLaneY,
   toPath,
   type ReadoutTone,
 } from './game/telemetry';
 import { dailySeed, freshSeed, openSeedLabel, type DailySeed } from './game/prng';
+import { QR_QUIET, fitQr, qrRuns } from './game/qr';
 import {
   ROMAN,
   buildMatchCard,
@@ -299,8 +301,15 @@ function Glyph({ kind, bold = false }: { kind: GlyphKind; bold?: boolean }) {
 
 const TL_W = 1018;
 const TL_H = 60;
+/** The score pace lane sits under the relay / combo lane and shares its time axis. */
+const PACE_Y = TL_H + 4;
+const PACE_H = 48;
+const SVG_H = PACE_Y + PACE_H;
 const READOUT_TONE: Record<ReadoutTone, string> = {
   time: 'tone-chalk',
+  ahead: 'tone-mint',
+  behind: 'tone-amber',
+  tied: 'tone-chalk',
   relay: 'tone-blue',
   mult: 'tone-amber',
   lockBreak: 'tone-mint',
@@ -311,15 +320,17 @@ const READOUT_TONE: Record<ReadoutTone, string> = {
 const TICK_LANE: Record<TelemetryEvent, number> = { lockBreak: 0, shieldCrack: 1, jamCut: 2, breach: -1 };
 
 /**
- * 60-second Match Telemetry sparkline: relay integrity (cyan), combo multiplier (amber), event ticks.
- * Hover, touch or focus + arrow keys scrubs the trace one second at a time.
+ * 60-second Match Telemetry sparkline: relay integrity (cyan), combo multiplier (amber), event ticks,
+ * and your score against the #1 run's (dashed). Hover, touch or focus + arrow keys scrubs the trace
+ * one second at a time.
  */
-function Telemetry({ timeline }: { timeline: TelemetrySample[] }) {
+function Telemetry({ timeline, rival }: { timeline: TelemetrySample[]; rival: Ghost | null }) {
   const sp = sparkline(timeline, TL_W, TL_H, 60, 3, TICK_BAND);
+  const pace = scorePace(timeline, rival?.trace, TL_W, PACE_H, 60, 5);
   const totals = eventTotals(timeline);
   /** Inspected sample index; null shows the legend. */
   const [at, setAt] = useState<number | null>(null);
-  const readout = at === null ? null : readoutAt(timeline, at);
+  const readout = at === null ? null : readoutAt(timeline, at, rival);
   const cursorX = readout ? Math.round((readout.cursorT / 60) * TL_W) : 0;
 
   const scrub = (e: RPointerEvent<HTMLDivElement>) => {
@@ -343,7 +354,7 @@ function Telemetry({ timeline }: { timeline: TelemetrySample[] }) {
     <div className="card-t">
       <div className="tl-h">
         <span className="tl-title">60S MATCH TELEMETRY</span>
-        <span className="tl-hint">HOVER TO SCRUB</span>
+        <span className={`tl-hint ${readout ? 'off' : ''}`}>HOVER TO SCRUB</span>
         <div className={`tl-legend ${readout ? 'off' : ''}`}>
           <span className="tl-key k-relay">RELAY INTEGRITY</span>
           <span className="tl-key k-mult">COMBO ×</span>
@@ -354,7 +365,7 @@ function Telemetry({ timeline }: { timeline: TelemetrySample[] }) {
           ))}
         </div>
         {readout && (
-          <div className="tl-pill" aria-hidden>
+          <div className={`tl-pill ${readout.split.status === 'no-trace' ? '' : 'split'}`} aria-hidden>
             {readout.parts.map((p, i) => (
               <span key={p.tone} className={READOUT_TONE[p.tone]}>
                 {i > 0 && <i>·</i>}
@@ -383,12 +394,13 @@ function Telemetry({ timeline }: { timeline: TelemetrySample[] }) {
         onBlur={() => setAt(null)}
         onKeyDown={onKeyDown}
       >
-        <svg className="tl" viewBox={`0 0 ${TL_W} ${TL_H}`} width={TL_W} height={TL_H} aria-hidden>
+        <svg className="tl" viewBox={`0 0 ${TL_W} ${SVG_H}`} width={TL_W} height={SVG_H} aria-hidden>
           <rect x="0.5" y="0.5" width={TL_W - 1} height={TL_H - 1} className="tl-frame" />
+          <rect x="0.5" y={PACE_Y + 0.5} width={TL_W - 1} height={PACE_H - 1} className="tl-frame" />
           {sp.acts.map((x) => (
-            <line key={x} x1={Math.round(x) + 0.5} x2={Math.round(x) + 0.5} y1="1" y2={TL_H - 1} className="tl-act" />
+            <path key={x} d={`M${Math.round(x) + 0.5} 1V${TL_H - 1}M${Math.round(x) + 0.5} ${PACE_Y + 1}V${SVG_H - 1}`} className="tl-act" />
           ))}
-          {readout && <rect x={Math.min(TL_W - 2, Math.max(1, cursorX))} y="1" width="1" height={TL_H - 2} className="tl-cursor" />}
+          {readout && <rect x={Math.min(TL_W - 2, Math.max(1, cursorX))} y="1" width="1" height={SVG_H - 2} className="tl-cursor" />}
           {sp.ticks.map((t, i) =>
             TICK_LANE[t.kind] < 0 ? (
               <rect key={i} x={Math.round(t.x)} y="1" width="1" height={TL_H - 2} className={`tl-tick tick-${t.kind}`} />
@@ -399,13 +411,48 @@ function Telemetry({ timeline }: { timeline: TelemetrySample[] }) {
           <path d={toPath(sp.minRelay)} className="tl-min" />
           <path d={toPath(sp.relay)} className="tl-relay" />
           <path d={toPath(sp.mult)} className="tl-mult" />
+          <g transform={`translate(0 ${PACE_Y})`}>
+            {pace.lead.map((l) => (
+              <rect key={l.x0} x={l.x0} y={PACE_H - 3} width={l.x1 - l.x0} height="2" className={`tl-lead ${l.status}`} />
+            ))}
+            {pace.rival && <path d={toPath(pace.rival)} className="tl-rival" />}
+            <path d={toPath(pace.you)} className="tl-you" />
+          </g>
         </svg>
+        <div className="tl-pace-key" aria-hidden>
+          <span className="tl-key k-you">SCORE</span>
+          {rival && <span className="tl-key k-rival">#1 {rival.tag}</span>}
+        </div>
       </div>
       <div className="tl-axis">
         <span style={{ left: 0 }}>0S</span>
         <span style={{ left: `${(20 / 60) * 100}%` }}>20S · ACT II</span>
         <span style={{ left: `${(45 / 60) * 100}%` }}>45S · ACT III</span>
         <span style={{ right: 0 }}>60S</span>
+      </div>
+    </div>
+  );
+}
+
+/** On-screen QR tile side: 3px modules for a V5 symbol and its quiet zone. */
+const QR_TILE = 135;
+
+/** `SCAN CHALLENGE`: a phone camera opens the same event and seed. Hidden if the link is too long to scan. */
+function ScanTile({ link, code }: { link: string; code: string }) {
+  const fit = useMemo(() => fitQr(link, QR_TILE), [link]);
+  if (!fit) return null;
+  const side = fit.code.size + 2 * QR_QUIET;
+  return (
+    <div className="scan">
+      <svg className="scan-qr" width={side * fit.px} height={side * fit.px} viewBox={`0 0 ${side} ${side}`} shapeRendering="crispEdges" role="img" aria-label={`QR code: ${link}`}>
+        <rect width={side} height={side} className="qr-quiet" />
+        <path d={qrRuns(fit.code).map((r) => `M${r.x + QR_QUIET} ${r.y + QR_QUIET}h${r.w}v1h-${r.w}z`).join('')} className="qr-dark" />
+      </svg>
+      <div className="scan-t">
+        <b>SCAN CHALLENGE</b>
+        <span>POINT A PHONE CAMERA · SAME WAVES</span>
+        <em>?seed={code}</em>
+        <span className="host">{new URL(link).host}</span>
       </div>
     </div>
   );
@@ -626,7 +673,8 @@ export default function App() {
     const r = gameRef.current.result;
     if (!r) return null;
     const date = new Date().toISOString().slice(0, 10);
-    return buildMatchCard(r, { tag: entryRef.current.tag, event: eventLabel, replay: replayCode(), date });
+    const replay = replayCode();
+    return buildMatchCard(r, { tag: entryRef.current.tag, event: eventLabel, replay, date, link: scanUrl(window.location.href, replay, linkEvent) });
   }, []);
 
   const exportCard = useCallback(() => {
@@ -1254,12 +1302,15 @@ export default function App() {
                   </dl>
                 </div>
                 <div className="col-stats">
-                  {debriefStats(result).map((s) => (
-                    <div key={s.label} className="stat">
-                      <span className="k">{s.label}</span>
-                      <span className={`v tone-${s.tone}`}>{s.value}</span>
-                    </div>
-                  ))}
+                  <div className="stat-grid">
+                    {debriefStats(result).map((s) => (
+                      <div key={s.label} className="stat">
+                        <span className="k">{s.label}</span>
+                        <span className={`v tone-${s.tone}`}>{s.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <ScanTile link={scanUrl(window.location.href, replayCode(), linkEvent)} code={replayCode()} />
                 </div>
                 <div className="col-board">
                   <Ladder
@@ -1295,8 +1346,14 @@ export default function App() {
                   </div>
                 </div>
               </div>
-              <Telemetry timeline={result.timeline} />
+              <Telemetry timeline={result.timeline} rival={ghostRef.current} />
               <div className="card-f">
+                {/* floats over the report, so a blocked copy never pushes the card past the screen */}
+                {copied && !copied.ok && copied.what !== 'booth' && (
+                  <div className="idle link-out">
+                    COPY BLOCKED · SELECT THE TEXT <span>{copied.text}</span>
+                  </div>
+                )}
                 <span className="keys-hint">
                   <b>R</b> INSTANT REMATCH · <b>START</b> / <b>A</b> ON PAD · <b>ESC</b> ATTRACT
                 </span>
@@ -1315,11 +1372,6 @@ export default function App() {
                   </button>
                 </div>
               </div>
-              {copied && !copied.ok && copied.what !== 'booth' && (
-                <div className="idle link-out">
-                  COPY BLOCKED · SELECT THE TEXT <span>{copied.text}</span>
-                </div>
-              )}
               {kiosk && <div className="idle">KIOSK · RETURNING TO ATTRACT IN {idleLeft}s</div>}
             </div>
           </div>
@@ -1384,7 +1436,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v2.5</div>
+        <div className="dev">v2.6</div>
       </footer>
     </div>
   );

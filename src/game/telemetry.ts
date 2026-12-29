@@ -2,6 +2,7 @@
  * 60-second Match Telemetry sparkline geometry and replay readout for the
  * Match Report SVG. Pure.
  */
+import { splitDelta, type Ghost, type Split, type SplitStatus } from './ghost';
 import type { TelemetryEvent, TelemetrySample } from './types';
 
 export interface SparkPoint {
@@ -96,7 +97,45 @@ export const EVENT_LABELS: Record<TelemetryEvent, string> = {
   breach: 'BREACH',
 };
 
-export type ReadoutTone = 'time' | 'relay' | 'mult' | TelemetryEvent;
+/** The whole second a sample is scored at: an overrun's fractional closing sample counts on the next one, as in `scoreTrace`. */
+const scoreSecond = (s: TelemetrySample): number => Math.ceil(s.t - 1e-6);
+
+/** Your score trajectory and the #1 run's, on one shared scale. */
+export interface ScorePace {
+  you: SparkPoint[];
+  /** The #1 run; null without a trace. A trace that ended early holds its final score to the end. */
+  rival: SparkPoint[] | null;
+  /** One span for every second you were ahead or behind; level seconds have none. */
+  lead: Array<{ x0: number; x1: number; status: Exclude<SplitStatus, 'tied' | 'no-trace'> }>;
+  /** The score at the top of the box: the higher of the two runs. */
+  peak: number;
+}
+
+/** Project both runs into a `w`×`h` box, score 0 at the bottom. */
+export function scorePace(
+  samples: readonly TelemetrySample[],
+  trace: ReadonlyArray<number> | null | undefined,
+  w: number,
+  h: number,
+  duration = 60,
+  pad = 3,
+): ScorePace {
+  const peak = Math.max(1, ...samples.map((s) => s.score), ...(trace ?? []));
+  const X = (t: number) => r1(Math.max(0, Math.min(1, t / duration)) * w);
+  const Y = (v: number) => r1(pad + (1 - v / peak) * (h - 2 * pad));
+  const you = samples.map((s) => ({ x: X(s.t), y: Y(s.score) }));
+  if (!trace?.length) return { you, rival: null, lead: [], peak };
+  const rival = trace.map((v, t) => ({ x: X(t), y: Y(v) }));
+  if (trace.length <= duration) rival.push({ x: w, y: Y(trace[trace.length - 1]) });
+  const lead: ScorePace['lead'] = [];
+  for (let i = 1; i < samples.length; i++) {
+    const { status } = splitDelta(trace, scoreSecond(samples[i]), samples[i].score);
+    if (status === 'ahead' || status === 'behind') lead.push({ x0: X(samples[i - 1].t), x1: X(samples[i].t), status });
+  }
+  return { you, rival, lead, peak };
+}
+
+export type ReadoutTone = 'time' | 'relay' | 'mult' | Exclude<SplitStatus, 'no-trace'> | TelemetryEvent;
 
 /** One inspected second of the Match Report replay. */
 export interface Readout {
@@ -106,8 +145,10 @@ export interface Readout {
   t: number;
   /** Middle of the inspected second: the cursor sits there, on top of that second's event ticks. */
   cursorT: number;
+  /** Your score against the #1 run's at this second; `no-trace` without one. */
+  split: Split;
   parts: Array<{ tone: ReadoutTone; text: string }>;
-  /** e.g. `T+27s · RELAYS 84% · COMBO ×18 · SMOKE LOCK BREAK` */
+  /** e.g. `T+45s · +1,420 vs #1 NOV · RELAYS 25% · COMBO ×8` */
   text: string;
 }
 
@@ -122,16 +163,18 @@ export function sampleAt(samples: readonly TelemetrySample[], time: number): num
   return i < 0 ? Math.max(0, samples.length - 1) : i;
 }
 
-/** Readout for one sample; the index is clamped to the trace. Null for an empty trace. */
-export function readoutAt(samples: readonly TelemetrySample[], index: number): Readout | null {
+/**
+ * Readout for one sample; the index is clamped to the trace. Null for an empty
+ * trace. With a `rival` (the booth #1 run) the split at that second follows the time.
+ */
+export function readoutAt(samples: readonly TelemetrySample[], index: number, rival?: Ghost | null): Readout | null {
   if (!samples.length) return null;
   const i = Math.max(0, Math.min(samples.length - 1, Math.round(index) || 0));
   const s = samples[i];
-  const parts: Readout['parts'] = [
-    { tone: 'time', text: `T+${Number.isInteger(s.t) ? s.t : s.t.toFixed(1)}s` },
-    { tone: 'relay', text: `RELAYS ${Math.round(s.avgRelay)}%` },
-    { tone: 'mult', text: `COMBO ×${s.combo}` },
-  ];
+  const split = splitDelta(rival?.trace, scoreSecond(s), s.score);
+  const parts: Readout['parts'] = [{ tone: 'time', text: `T+${Number.isInteger(s.t) ? s.t : s.t.toFixed(1)}s` }];
+  if (split.status !== 'no-trace') parts.push({ tone: split.status, text: `${split.text} ${rival!.tag}` });
+  parts.push({ tone: 'relay', text: `RELAYS ${Math.round(s.avgRelay)}%` }, { tone: 'mult', text: `COMBO ×${s.combo}` });
   for (const kind of TICK_KINDS) {
     const n = s.events.filter((e) => e === kind).length;
     if (n) parts.push({ tone: kind, text: n > 1 ? `${EVENT_LABELS[kind]} ×${n}` : EVENT_LABELS[kind] });
@@ -140,6 +183,7 @@ export function readoutAt(samples: readonly TelemetrySample[], index: number): R
     index: i,
     t: s.t,
     cursorT: ((i ? samples[i - 1].t : s.t) + s.t) / 2,
+    split,
     parts,
     text: parts.map((p) => p.text).join(' · '),
   };

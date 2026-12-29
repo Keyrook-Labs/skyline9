@@ -43,6 +43,24 @@ export const runCode = (seed: number): string => `RUN-${(seed >>> 0).toString(16
 /** Leaderboard partition for a code. The colon can't appear in a Daily or Open Play partition. */
 export const challengePartition = (code: string): string => `SEED:${code}`;
 
+/** The public build: where a scanned code lands when a phone can't reach this page. */
+export const PUBLIC_PLAY_URL = 'https://keyrook-labs.github.io/skyline9/';
+
+/** False for `file:`, localhost, bare machine names and private-network or IPv6-literal hosts. */
+function reachableFromPhone({ protocol, hostname }: URL): boolean {
+  if (protocol !== 'https:' && protocol !== 'http:') return false;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname)) return !/^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(hostname);
+  return !hostname.startsWith('[') && hostname.includes('.') && !/\.(local|localhost|lan|internal|home\.arpa)\.?$/.test(hostname);
+}
+
+/**
+ * The challenge link a QR code carries. Fans scan it off a screen or a shared
+ * card, so a cabinet running from disk, localhost or a LAN address points them
+ * at the public build instead.
+ */
+export const scanUrl = (pageUrl: string, code: string, event: string | null): string =>
+  challengeUrl(reachableFromPhone(new URL(pageUrl)) ? pageUrl : PUBLIC_PLAY_URL, code, event);
+
 /**
  * Replayable `?seed=…&event=…` link to the current page. `booth` adds `booth=1`
  * for setting up another cabinet; a null code leaves it on the Daily Seed. Other

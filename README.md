@@ -8,18 +8,23 @@ You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
 
+## New in v2.6
+
+- **Scan Challenge QR.** The Match Report and the downloaded card carry a QR code for the run's `?seed=…&event=…` link, so a phone camera opens the same event and the same 60 seconds. The encoder (`src/game/qr.ts`) is our own ISO/IEC 18004 code with no dependencies. See [Scan Challenge QR](#scan-challenge-qr).
+- **Ghost pace in the telemetry inspector.** The report plots your score against the #1 run's (dashed), with a strip showing who led each second. Scrubbing reads the exact split: `T+45s · +1,420 vs #1 NOV · RELAYS 25% · COMBO ×8`. See [Match Report](#match-report).
+
 ## New in v2.5
 
 - **Live ghost split (`vs #1`).** Every Booth Top 5 run now keeps a 1 Hz score trace. Race the same event and seed and the top bar shows your split against the #1 run at the same second: `+1,420 vs #1` in emerald when you're ahead, `−680 vs #1` in amber when you're behind. With no trace to race it shows `RANK PACE`. See [Ghost split](#ghost-split-vs-1).
 - **Accessibility mode (`A11Y`, `C` or `?cb=1`).** An Okabe-Ito colorblind-safe palette, hostile silhouettes told apart by shape alone, a high-contrast reticle, damped screen shake and no flashing. See [Accessibility mode](#accessibility-mode).
 
-![A 1200×675 match result card downloaded from the game: GDC 2027 event badge, challenge seed C9-GDC27, S+ rank crest, pilot C9X, final score 035611, peak act III, Precision 78%, Parry 3, Chain ×67 and the 60-second score / threat sparkline](docs_dev/screenshot-matchcard.png)
+![A 1200×675 match result card downloaded from the game: GDC 2027 event badge, challenge seed C9-GDC27, S rank crest, pilot C9X, final score 029045, peak act III, Precision 37%, Parry 4, Chain ×47, the 60-second score / threat sparkline and the Scan Challenge QR bottom right](docs_dev/screenshot-matchcard.png)
 
 ![Booth mode attract screen at 1280×800: the autopilot firing a piercing railshot from a Smoke Veil over relay ALPHA, behind the SKYLINE 9 title, the PRESS ANY KEY OR GAMEPAD START prompt and the Booth Top 5 for GDC 2027 on seed C9-GDC27, with RANK PACE in the top bar](docs_dev/screenshot-attract.png)
 
 ![Live gameplay at 1280×800 on the C9-GDC27 challenge seed, mid-match: the top bar reads GHOST SPLIT · NOV, +2,100 vs #1 in emerald; a piercing railshot crosses a Smoke Veil cloud; the Smoke Veil and Arc Flash cooldown arcs and the amber pierce pip ring the reticle; the dock shows the A11Y toggle and v2.5](docs_dev/screenshot-gameplay.png)
 
-![Match Report on seed C9-GDC27: S rank, C9X locked at #2 behind NOV on the Booth Top 5, FINAL SPLIT −150 vs #1 in amber in the top bar, the telemetry inspector reading T+45s, RELAYS 25%, COMBO ×8, FLASH CRACK, and the Download Card, Copy Result, Copy Challenge Link and Rematch buttons](docs_dev/screenshot-results.png)
+![Match Report on seed C9-GDC27: S rank, C9X locked at #1 above NOV on the Booth Top 5, the white SCAN CHALLENGE QR tile under the stats, and the telemetry inspector at T+17s reading +650 vs #1 NOV, RELAYS 86%, COMBO ×12, with C9X's solid score curve over NOV's dashed one](docs_dev/screenshot-results.png)
 
 ## Run it
 
@@ -27,7 +32,7 @@ All names, units, shapes and sounds are original. The project uses no third-part
 npm install
 npm run dev          # http://localhost:5173
 npm run typecheck    # tsc --strict, no emit
-npm test             # Vitest: 123 headless engine / seed / audio / gamepad / telemetry / reticle HUD / ladder / ghost split / accessibility / match card / booth / autopilot / CSS tests
+npm test             # Vitest: 141 headless engine / seed / audio / gamepad / telemetry / reticle HUD / ladder / ghost split + pace / QR / accessibility / match card / booth / autopilot / CSS tests
 npm run build        # typecheck + production bundle in dist/
 npm run build:pages  # static GitHub Pages bundle in docs/ (+ docs/.nojekyll)
 ```
@@ -130,7 +135,15 @@ Both scores are read at the same whole second, so replaying the #1 run input for
 
 Add `?seed=C9-GDC27` to the URL and every screen opened with that link plays the same 60 seconds. The spawn schedule, lanes, spawn jitter and core drops all come from the code. The one thing your own play can change is where a sniper lands: it moves to a free perch, or skips, if you have left others alive. The challenge gets its own Top 5 ladder, and a Kiosk timeout switches the cabinet back to it.
 
-**COPY CHALLENGE LINK** on any Match Report copies the `?seed=…&event=…` URL that replays that run's waves. Daily and Open Play runs get a `RUN-XXXXXXXX` code that carries their raw seed. If the browser blocks copying, the link is printed under the report for manual selection.
+**COPY CHALLENGE LINK** on any Match Report copies the `?seed=…&event=…` URL that replays that run's waves. Daily and Open Play runs get a `RUN-XXXXXXXX` code that carries their raw seed. If the browser blocks copying, the link is shown above the report's buttons for manual selection.
+
+### Scan Challenge QR
+
+The Match Report shows a `SCAN CHALLENGE` tile, and the downloaded card carries the same link bottom right. A phone camera opens it on the same waves under the same event label. Ladders are saved per browser, so the booth's Top 5 and its ghost stay on the cabinet and the phone starts its own.
+
+A cabinet running from a USB stick, `localhost` or a LAN address points the code at the public build (`https://keyrook-labs.github.io/skyline9/`), because a phone can't reach those. **COPY CHALLENGE LINK** still copies the cabinet's own address.
+
+`qr.ts` encodes UTF-8 byte mode in versions 1–40 with Reed-Solomon over GF(256), scores all eight masks with the standard penalty rules and keeps the 4-module quiet zone. It uses error correction level M, and drops to L only when that buys a bigger module: the standard link is V5-M at 3 px per module on screen and V4-L at 4 px on the card. Both tiles stay dark on white in accessibility mode.
 
 ## Booth mode and Kiosk Mode
 
@@ -155,11 +168,13 @@ The report shows score, rank, relays held, sniper locks broken with smoke, breac
 
 Under the stats sits the **60-second Match Telemetry** sparkline. The engine records one sample per second (`t`, weakest and mean relay integrity, combo, peak multiplier that second, and the tactical events that happened that second), from `t = 0` to `t = 60`, or to the exact breach time on an early loss. The sparkline plots mean relay integrity in cyan (weakest relay as a faint cyan line), the stepped combo multiplier in amber, act boundaries at 20 s and 45 s, and small ticks in a reserved top band for Smoke Lock Breaks (mint), Flash Cracks (white), Jam Cuts (blue) and Breaches (full-height crimson). The trace is pure engine data, so the same seed and inputs give the same chart, and a test checks that the tick counts match the match stats exactly.
 
-**Replay inspector.** Hover or drag across the sparkline and a hairline cursor reads out that second in the telemetry header, for example `T+27s · RELAYS 84% · COMBO ×18 · SMOKE LOCK BREAK` (relay integrity is the mean of the three relays). With the timeline focused, `←` / `→` step one second (`Shift` for five) and `Home` / `End` jump to the ends. After an early overrun, everything past the breach reads the closing sample.
+**Ghost pace.** A second lane under the sparkline plots your score (solid) against the #1 run's (dashed) on one shared scale. A strip along its base is emerald for the seconds you were ahead and amber for the seconds you were behind. The #1 is the ghost you raced, fixed at drop-in. Without one (the first run on a seed, or Open Play) the lane shows your score alone.
+
+**Replay inspector.** Hover or drag across either lane and a hairline cursor reads out that second in the telemetry header, for example `T+27s · RELAYS 84% · COMBO ×18 · SMOKE LOCK BREAK`, or with a ghost `T+45s · +1,420 vs #1 NOV · RELAYS 25% · COMBO ×8` (relay integrity is the mean of the three relays). With the timeline focused, `←` / `→` step one second (`Shift` for five) and `Home` / `End` jump to the ends. After an early overrun, everything past the breach reads the closing sample.
 
 ### Match result card
 
-**DOWNLOAD CARD (.PNG)** renders a 1200×675 card on an offscreen canvas: event badge, seed, date, rank crest, initials, final score, verdict, peak act, **Precision** (railshot accuracy), **Parry** (smoke lock breaks + flash cracks + jam cuts), **Chain** (peak combo), a 60-second score / threat sparkline and the `?seed=` code that replays the run. Threat is the number of hostiles on the field each second; mint ticks mark parries and crimson lines mark breaches. Text that would overflow its column steps down in size, and unit tests check that every text run stays inside the card without overlaps, even with worst-case values.
+**DOWNLOAD CARD (.PNG)** renders a 1200×675 card on an offscreen canvas: event badge, seed, date, rank crest, initials, final score, verdict, peak act, **Precision** (railshot accuracy), **Parry** (smoke lock breaks + flash cracks + jam cuts), **Chain** (peak combo), a 60-second score / threat sparkline, the `?seed=` code that replays the run and the **Scan Challenge** QR. Threat is the number of hostiles on the field each second; mint ticks mark parries and crimson lines mark breaches. Text that would overflow its column steps down in size, and unit tests check that every text run stays inside the card without overlaps, even with worst-case values.
 
 **COPY RESULT** copies a plain-text summary for chat:
 
@@ -176,11 +191,12 @@ Beat it on the same waves: https://keyrook-labs.github.io/skyline9/?seed=C9-GDC2
 src/
   game/
     prng.ts         Mulberry32, FNV-1a, Daily Seed generator
-    challenge.ts    ?seed= sanitizer, code → seed hash, replay links
+    challenge.ts    ?seed= sanitizer, code → seed hash, replay and scan links
+    qr.ts           ISO/IEC 18004 QR encoder for the report tile and the card
     types.ts        Readonly config + plain-data state + GameEvent union
     arena.ts        Walls, relays, perches; Liang-Barsky ray/rect, ray/circle smoke occlusion, nav
     engine.ts       Headless fixed-timestep (1/60 s) simulation, 1 Hz telemetry trace, attract-mode autopilot
-    telemetry.ts    Pure sparkline projection and replay-inspector readout for the Match Report
+    telemetry.ts    Pure sparkline + score-pace projection and replay-inspector readout
     ghost.ts        1 Hz score trace, live split against the booth #1 run
     a11y.ts         ?cb=1 flag, saved accessibility choice, reduced-motion shake damping
     gamepad.ts      Pure Gamepad API mapping: radial deadzone, buttons, edge detection, aim fallback
@@ -189,7 +205,7 @@ src/
     audio.ts        WebAudio synth (gesture-gated, mutable): railshot, smoke hiss, flash sweep, lock hum, combo and lock-break escalation, act brass, heartbeat
     matchCard.ts    Result card: data model → layout → canvas paint, PNG export, Copy Result text
     leaderboard.ts  localStorage Top 5 per event + seed, ?event= sanitizer
-    engine.test.ts  123 Vitest tests
+    engine.test.ts  141 Vitest tests
   App.tsx           44 px telemetry bar, canvas stage, attract overlay, Match Report, 36 px ability dock
   styles.css        Cabinet chrome (palette tokens, hairlines, square corners)
 ```
@@ -201,7 +217,7 @@ Runtime dependencies: `react`, `react-dom`, `lucide-react` (a few small UI icons
 ## Submission kit
 
 - [`docs_dev/ARCHITECTURE.svg`](docs_dev/ARCHITECTURE.svg): module diagram
-- `docs_dev/screenshot-attract.png`, `docs_dev/screenshot-gameplay.png`, `docs_dev/screenshot-results.png`: 1280×800 headless Chrome captures (the gameplay frame comes from a real mouse + keyboard session driven over the Chrome DevTools Protocol)
+- `docs_dev/screenshot-attract.png`, `docs_dev/screenshot-gameplay.png`, `docs_dev/screenshot-results.png`: 1280×800 headless Chrome captures (the gameplay and results frames come from real mouse + keyboard sessions driven over the Chrome DevTools Protocol)
 - `docs_dev/screenshot-matchcard.png`: a 1200×675 result card downloaded from the game in the same kind of session
 - [`docs_dev/METHODOLOGY.md`](docs_dev/METHODOLOGY.md): design rationale, determinism, occlusion math, game feel
 - [`docs_dev/DEMO_SCRIPT.md`](docs_dev/DEMO_SCRIPT.md): beat sheet for a demo video under 3 minutes
