@@ -43,6 +43,9 @@ import type {
   GameState,
   InputFrame,
   MatchResult,
+  Player,
+  PoseAction,
+  PoseSample,
   Rank,
   RunMode,
   SpawnEvent,
@@ -55,6 +58,12 @@ import type {
 
 export const DT = 1 / 60;
 export const MATCH_SECONDS = 60;
+
+/** Ghost replay recorder: one pose sample every 0.1 s of match time, t = 0 through 60. */
+export const POSE_HZ = 10;
+export const POSE_MAX = MATCH_SECONDS * POSE_HZ + 1;
+/** A higher action wins its 0.1 s window. */
+export const POSE_ACTION = { none: 0, shot: 1, smoke: 2, flash: 3 } as const;
 
 export const TUNING = {
   playerSpeed: 330,
@@ -259,7 +268,21 @@ export interface CreateOptions {
   coreTimes?: number[];
 }
 
+const poseSample = (p: Player, action: PoseAction): PoseSample => ({ x: p.pos.x, y: p.pos.y, aim: p.aim, action });
+
 export function createGame(config: GameConfig, opts: CreateOptions = {}): GameState {
+  const player: Player = {
+    pos: { ...PLAYER_SPAWN },
+    vel: { x: 0, y: 0 },
+    aim: -Math.PI / 2,
+    radius: TUNING.playerRadius,
+    fireCd: 0,
+    smokeCd: 0,
+    flashCd: 0,
+    overdrive: 0,
+    suppressed: 0,
+    recoil: 0,
+  };
   return {
     config,
     rng: (config.seed ^ 0xc2b2ae35) | 0,
@@ -268,18 +291,7 @@ export function createGame(config: GameConfig, opts: CreateOptions = {}): GameSt
     phase: 'playing',
     act: 1,
     actBanner: null,
-    player: {
-      pos: { ...PLAYER_SPAWN },
-      vel: { x: 0, y: 0 },
-      aim: -Math.PI / 2,
-      radius: TUNING.playerRadius,
-      fireCd: 0,
-      smokeCd: 0,
-      flashCd: 0,
-      overdrive: 0,
-      suppressed: 0,
-      recoil: 0,
-    },
+    player,
     relays: RELAYS.map((r) => ({ id: r.id, pos: { ...r.pos }, integrity: 100, breached: false, hitFlash: 0 })),
     enemies: [],
     smokes: [],
@@ -304,6 +316,8 @@ export function createGame(config: GameConfig, opts: CreateOptions = {}): GameSt
     telemetry: [{ t: 0, minRelay: 100, avgRelay: 100, combo: 0, mult: 1, score: 0, threat: 0, events: [] }],
     telemetryPending: [],
     telemetryPeakMult: 1,
+    pose: [poseSample(player, POSE_ACTION.none)],
+    posePending: POSE_ACTION.none,
   };
 }
 
@@ -871,6 +885,7 @@ export function step(s: GameState, input: InputFrame): void {
   }
 
   recordTelemetry(s);
+  recordPose(s);
 
   if (s.relays.every((r) => r.breached)) finish(s, false);
   else if (s.t >= s.config.duration - 1e-9) finish(s, true);
@@ -917,6 +932,27 @@ function recordTelemetry(s: GameState): void {
   if (s.multiplier > s.telemetryPeakMult) s.telemetryPeakMult = s.multiplier;
   const next = s.telemetry.length;
   if (next <= Math.ceil(s.config.duration) && s.t >= next - 1e-6) pushSample(s, next);
+}
+
+// ------------------------------------------------------------ ghost replay
+
+const POSE_EVENTS: Partial<Record<GameEvent['type'], PoseAction>> = {
+  shot: POSE_ACTION.shot,
+  smoke: POSE_ACTION.smoke,
+  flash: POSE_ACTION.flash,
+};
+
+/** 10 Hz flight trace: sample k at t = k / 10, tagged with what the drone did since sample k − 1. */
+function recordPose(s: GameState): void {
+  for (const ev of s.events) {
+    const action = POSE_EVENTS[ev.type];
+    if (action && action > s.posePending) s.posePending = action;
+  }
+  const next = s.pose.length;
+  if (next < POSE_MAX && s.t >= next / POSE_HZ - 1e-6) {
+    s.pose.push(poseSample(s.player, s.posePending));
+    s.posePending = POSE_ACTION.none;
+  }
 }
 
 function finish(s: GameState, survived: boolean): void {

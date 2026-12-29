@@ -4,7 +4,7 @@
  * the event ladder. Pure and DOM-free.
  */
 import { botInput, simulate } from './engine';
-import { scoreTrace } from './ghost';
+import { encodePose, scoreTrace } from './ghost';
 import { projectedPosition, saveEntry, type BoardEntry, type KeyValueStore } from './leaderboard';
 import type { GameConfig, GameState } from './types';
 
@@ -131,5 +131,6 @@ export function lockRun(
     accuracy: r.accuracy,
     at,
     trace: scoreTrace(r.timeline),
+    pose: encodePose(run.pose),
   });
 }

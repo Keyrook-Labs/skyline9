@@ -6,6 +6,8 @@ import {
   RELAYS,
   RELAY_RADIUS,
   WALLS,
+  WORLD,
+  angleDiff,
   dist,
   fitArena,
   lineOfSight,
@@ -36,6 +38,8 @@ import {
   ACT_STINGERS,
   DT,
   KILL_POINTS,
+  POSE_ACTION,
+  POSE_MAX,
   TUNING,
   botInput,
   buildCoreTimes,
@@ -63,7 +67,20 @@ import {
   releasedButtons,
   type PadLike,
 } from './gamepad';
-import { TRACE_MAX, ghostFor, liveSplit, scoreTrace, splitDelta, type Ghost } from './ghost';
+import {
+  POSE_CHARS_MAX,
+  TRACE_MAX,
+  decodePose,
+  encodePose,
+  ghostFor,
+  liveSplit,
+  poseAt,
+  sanitizePose,
+  scoreTrace,
+  sinceAction,
+  splitDelta,
+  type Ghost,
+} from './ghost';
 import {
   BOARD_SIZE,
   DEFAULT_EVENT_LABEL,
@@ -142,7 +159,7 @@ import {
   visibleHostiles,
   type TouchPads,
 } from './touch';
-import type { Act, GameEvent, GameState, InputFrame, MatchResult, TelemetrySample, Vec } from './types';
+import type { Act, GameEvent, GameState, InputFrame, MatchResult, PoseAction, PoseSample, TelemetrySample, Vec } from './types';
 
 const cfg = (seed = 1234) => makeConfig({ seed, seedLabel: 'TEST', mode: 'open' });
 /** A quiet arena: no scheduled waves or cores, so each test controls every hostile. */
@@ -1822,16 +1839,261 @@ describe('live split delta vs #1', () => {
   });
 });
 
+// ------------------------------------------------------- live ghost drone
+
+describe('ghost drone: the #1 run flies beside you', () => {
+  const BOOTH = makeConfig({ seed: challengeSeed('C9-GDC27')!.seed, seedLabel: 'C9-GDC27', mode: 'challenge' });
+  /** A strong run on the booth seed. Not a preview, so it may be locked like a person's. */
+  const champion = simulate(BOOTH, botInput);
+  const flight = encodePose(champion.pose);
+  const sample = (x: number, y: number, aim = 0, action: PoseAction = 0): PoseSample => ({ x, y, aim, action });
+
+  it('records the drone every 0.1 s of match time, t = 0 through 60, hit-stops included', () => {
+    const s = createGame(BOOTH);
+    expect(s.pose).toEqual([sample(s.player.pos.x, s.player.pos.y, -Math.PI / 2)]);
+    let window = 0;
+    let frozen = 0;
+    while (s.phase === 'playing') {
+      const seen = s.pose.length;
+      frozen += s.hitStop > 0 ? 1 : 0;
+      step(s, botInput(s));
+      for (const ev of s.events) window = Math.max(window, ev.type === 'flash' ? 3 : ev.type === 'smoke' ? 2 : ev.type === 'shot' ? 1 : 0);
+      if (s.pose.length === seen) continue;
+      expect(s.t).toBeCloseTo(seen / 10, 6);
+      expect(s.pose[seen]).toEqual({ x: s.player.pos.x, y: s.player.pos.y, aim: s.player.aim, action: window });
+      window = 0;
+    }
+    expect(POSE_MAX).toBe(601);
+    expect(s.pose).toHaveLength(POSE_MAX);
+    expect(frozen).toBeGreaterThan(0); // the freeze-frames never skew the grid
+    expect(s.pose).toEqual(champion.pose); // same seed + same inputs, same flight
+  });
+
+  it('tags each window with the strongest action: flash over smoke over shot', () => {
+    const s = quiet();
+    const aim = () => aimAt(s, { x: 640, y: 100 });
+    /** One 0.1 s window opening on `extra`, after two quiet ones that let the railshot recharge. */
+    const windowWith = (extra: Partial<InputFrame>) => {
+      run(s, 12, aim);
+      step(s, { ...aim(), ...extra });
+      const events = s.events.map((e) => e.type);
+      run(s, 5, aim);
+      return { events, action: s.pose[s.pose.length - 1].action };
+    };
+    expect(windowWith({ fire: true })).toEqual({ events: ['shot'], action: POSE_ACTION.shot });
+    expect(windowWith({ fire: true, smoke: true })).toEqual({ events: ['smoke', 'shot'], action: POSE_ACTION.smoke });
+    expect(windowWith({ fire: true, flash: true })).toEqual({ events: ['flash', 'shot'], action: POSE_ACTION.flash });
+    expect(windowWith({})).toEqual({ events: [], action: POSE_ACTION.none });
+  });
+
+  it('packs a 60 s flight into 2.4 KB and unpacks it to within a pixel and a half', () => {
+    expect(POSE_CHARS_MAX).toBe(2406);
+    expect(flight).toHaveLength(POSE_CHARS_MAX);
+    expect(flight).toMatch(/^1\.[A-Za-z0-9_-]+$/);
+    const back = decodePose(flight);
+    expect(back).toHaveLength(champion.pose.length);
+    back.forEach((p, i) => {
+      const was = champion.pose[i];
+      expect(Math.abs(p.x - was.x)).toBeLessThanOrEqual(WORLD.w / 511 / 2 + 1e-9);
+      expect(Math.abs(p.y - was.y)).toBeLessThanOrEqual(WORLD.h / 255 / 2 + 1e-9);
+      expect(Math.abs(angleDiff(p.aim, was.aim))).toBeLessThanOrEqual(Math.PI / 32 + 1e-9);
+      expect(p.action).toBe(was.action);
+    });
+    expect(encodePose(back)).toBe(flight); // stable through any number of reloads
+    // an overrun flight is as long as the run
+    const lost = simulate(cfg(5), () => idleInput());
+    expect(decodePose(encodePose(lost.pose))).toHaveLength(Math.floor(lost.result!.timeSurvived * 10 + 1e-6) + 1);
+  });
+
+  it('drops a tampered or oversized flight on load, keeping the row and its split', () => {
+    const bad: unknown[] = [
+      42, null, true, {}, [], ['1.AAAA'], '', '1.', 'AAAA', '2.AAAA', '1.AAA', '1.AAAAA', '1.AA=A', '1.AA A', ' 1.AAAA', '1.AAAA<b>',
+      `1.${'AAAA'.repeat(POSE_MAX + 1)}`, // one sample past 60 s
+      `1.${'A'.repeat(1_000_000)}`,
+    ];
+    for (const pose of bad) {
+      const store = memoryStore();
+      store.setItem(STORAGE_KEY, JSON.stringify([{ ...run1('BAD', 100, 1, [0, 100]), pose }]));
+      const label = JSON.stringify(pose).slice(0, 40);
+      expect(loadBoard(store, RACE), label).toEqual([run1('BAD', 100, 1, [0, 100])]);
+      expect(decodePose(pose), label).toEqual([]);
+      expect(ghostFor(loadBoard(store, RACE), 'challenge'), label).toEqual({ tag: 'BAD', trace: [0, 100] });
+    }
+    expect(sanitizePose(`1.${'_'.repeat(4 * POSE_MAX)}`)).toBeDefined(); // the longest legal flight
+    // every legal group decodes to a spot inside the arena
+    expect(decodePose('1.____')).toEqual([sample(WORLD.w, WORLD.h, expect.closeTo(-Math.PI / 16, 9), 3)]);
+  });
+
+  it('stores one flight per ladder, the #1\'s, and gives it up before a score when storage is full', () => {
+    const store = memoryStore();
+    for (let i = 1; i <= 7; i++) saveEntry(store, { ...run1(`P0${i}`, i * 1000, i, [0, i * 1000]), pose: flight });
+    saveEntry(store, { ...run1('DAY', 10, 8, [0, 10]), partition: ladderPartition('GDC 2027', 'D0318-7F3A'), pose: flight });
+    const stored = JSON.parse(store.getItem(STORAGE_KEY)!) as BoardEntry[];
+    expect(stored.filter((e) => e.pose).map((e) => e.tag).sort()).toEqual(['DAY', 'P07']);
+
+    const inner = memoryStore();
+    const full = {
+      getItem: inner.getItem,
+      setItem: (k: string, v: string) => {
+        if (v.length > 2000) throw new Error('QuotaExceededError');
+        inner.setItem(k, v);
+      },
+    };
+    expect(saveEntry(full, { ...run1('C9X', 900, 1, [0, 900]), pose: flight }).position).toBe(1);
+    expect(loadBoard(full, RACE)).toEqual([run1('C9X', 900, 1, [0, 900])]);
+  });
+
+  it('loads v2.8 rows, which have no flight, and races their split without a drone', () => {
+    // the exact row shape v2.8 wrote
+    const v28 = { tag: 'NOV', score: 5300, rank: 'C', partition: RACE, peakCombo: 12, accuracy: 0.4, at: 1, trace: [0, 100, 5300] };
+    const store = memoryStore();
+    store.setItem(STORAGE_KEY, JSON.stringify([v28]));
+    expect(loadBoard(store, RACE)).toEqual([v28]);
+    expect('pose' in loadBoard(store, RACE)[0]).toBe(false);
+    const ghost = ghostFor(loadBoard(store, RACE), 'challenge')!;
+    expect(ghost).toEqual({ tag: 'NOV', trace: [0, 100, 5300] });
+    expect('pose' in ghost).toBe(false);
+
+    // a new #2 never flies in the #1's place
+    const second = saveEntry(store, { ...run1('C9A', 100, 2, [0, 100]), pose: flight });
+    expect([second.position, second.board.some((e) => e.pose)]).toEqual([2, false]);
+    expect(loadBoard(store, RACE)[0]).toEqual(v28);
+    // a new #1 brings its flight
+    saveEntry(store, { ...run1('C9X', 9000, 3, [0, 9000]), pose: flight });
+    expect(ghostFor(loadBoard(store, RACE), 'challenge')!.pose).toHaveLength(POSE_MAX);
+    // Open Play never races a ghost, flight or not
+    expect(ghostFor(loadBoard(store, RACE), 'open')).toBeNull();
+  });
+
+  it('interpolates between samples, turning the shortest way, and holds both ends', () => {
+    const pose = [sample(0, 0, 3), sample(10, 20, -3), sample(10, 0, -3)];
+    expect(poseAt(pose, 0.025)).toEqual({ x: 2.5, y: 5, aim: expect.closeTo(3 + (2 * Math.PI - 6) / 4, 9) });
+    expect(poseAt(pose, 0.15)).toEqual({ x: 10, y: expect.closeTo(10, 9), aim: -3 });
+    for (const [t, p] of [[-1, pose[0]], [Number.NaN, pose[0]], [0, pose[0]], [0.2, pose[2]], [60, pose[2]]] as const)
+      expect(poseAt(pose, t), String(t)).toEqual({ x: p.x, y: p.y, aim: p.aim });
+    expect(poseAt([], 1)).toBeNull();
+    // the effects read the window that was open at t
+    const acted = [sample(0, 0), sample(0, 0, 0, 2), sample(0, 0), sample(0, 0)];
+    expect(sinceAction(acted, 0.05, 2, 0.6)).toBeCloseTo(0.05, 9);
+    expect(sinceAction(acted, 0.3, 2, 0.6)).toBeCloseTo(0.3, 9);
+    expect(sinceAction(acted, 0.3, 2, 0.1)).toBeNull();
+    expect(sinceAction(acted, 0.3, 3, 0.6)).toBeNull();
+  });
+
+  it('stays on the real drone through all 60 s, at every fixed step and in between', () => {
+    const ghost = decodePose(flight);
+    const s = createGame(BOOTH);
+    let ticks = 0;
+    let total = 0;
+    let worst = 0;
+    while (s.phase === 'playing') {
+      step(s, botInput(s));
+      const off = dist(poseAt(ghost, s.t)!, s.player.pos);
+      ticks += 1;
+      total += off;
+      worst = Math.max(worst, off);
+    }
+    expect(ticks).toBeGreaterThanOrEqual(3600);
+    expect(total / ticks).toBeLessThan(2); // px, on average
+    expect(worst).toBeLessThan(TUNING.playerRadius); // never off by the drone's own radius
+    // between ticks, the stored flight reads like the raw one to within its quantisation
+    for (let t = 0.0137; t < 60; t += 0.0731) expect(dist(poseAt(ghost, t)!, poseAt(champion.pose, t)!), `t=${t}`).toBeLessThan(1.9);
+  });
+
+  it('is never overwritten by the autopilot, even by a far bigger score', () => {
+    const store = memoryStore();
+    const person = simulate(BOOTH, () => idleInput());
+    lockRun(store, person, { tag: 'C9X', partition: RACE, at: 1 });
+    expect(loadBoard(store, RACE)[0].pose).toBe(encodePose(person.pose));
+    const before = store.getItem(STORAGE_KEY);
+    const preview = previewRun(BOOTH);
+    const demo = simulate(makeConfig({ seed: BOOTH.seed, mode: 'attract' }), botInput);
+    expect(preview.result!.score).toBeGreaterThan(person.result!.score);
+    for (const bot of [preview, demo]) expect(lockRun(store, bot, { tag: 'BOT', partition: RACE, at: 2 })).toBeNull();
+    expect(store.getItem(STORAGE_KEY)).toBe(before);
+    expect(ghostFor(loadBoard(store, RACE), 'challenge')!.pose).toEqual(decodePose(encodePose(person.pose)));
+  });
+
+  describe('on the canvas', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    type Call = { op: string; args: unknown[]; fill: unknown; stroke?: unknown };
+    const ghost = ghostFor([{ tag: 'C9X', trace: [0], pose: flight }], 'challenge')!;
+    const stage = (accessible: boolean) => {
+      vi.stubGlobal('window', { devicePixelRatio: 1 });
+      vi.stubGlobal('document', { createElement: () => fakeCanvas() });
+      const calls: Call[] = [];
+      const renderer = new Renderer(fakeCanvas(calls) as unknown as HTMLCanvasElement);
+      renderer.setAccessibility(accessible);
+      const draw = (s: GameState, extra: { ghost?: Ghost | null; attract?: boolean } = { ghost }) => {
+        calls.length = 0;
+        renderer.draw(s, { attract: false, cursor: null, frameDt: DT, ...extra });
+        return calls;
+      };
+      return { renderer, draw };
+    };
+    const tagOf = (calls: Call[]) => calls.findIndex((c) => c.op === 'fillText' && c.args[0] === '#1 C9X');
+
+    it.each([
+      ['default cyan / gold', false, ['127,219,255', '255,201,74'], false],
+      ['A11Y dashed sky blue / amber', true, ['86,180,233', '240,228,66'], true],
+    ])('flies a whole run in %s with no errors, painted under the relays', (_name, accessible, [holo, crown], dashed) => {
+      const errors = vi.spyOn(console, 'error');
+      const warnings = vi.spyOn(console, 'warn');
+      const { renderer, draw } = stage(accessible);
+      const s = createGame(BOOTH);
+      const effects = new Set<string>();
+      let frames = 0;
+      while (s.phase === 'playing') {
+        step(s, botInput(s));
+        renderer.consume(s.events);
+        if (s.frame % 3 !== 0 || s.phase !== 'playing') continue;
+        const calls = draw(s);
+        frames += 1;
+        const tag = tagOf(calls);
+        expect(tag).toBeGreaterThan(-1);
+        expect(calls[tag].fill).toBe(`rgba(${crown},1.000)`);
+        // relays, and so every sightline and hostile after them, are painted over the ghost
+        expect(tag).toBeLessThan(calls.findIndex((c) => c.op === 'fillText' && String(c.args[0]).startsWith('ALPHA')));
+        expect(calls.every((c) => c.args.every((a) => typeof a !== 'number' || Number.isFinite(a)))).toBe(true);
+        expect(calls.some((c) => c.op === 'stroke' && String(c.stroke).startsWith(`rgba(${holo}`))).toBe(true);
+        for (const c of calls) if (c.op === 'setLineDash') effects.add(JSON.stringify(c.args[0]));
+      }
+      expect(frames).toBeGreaterThan(1000);
+      expect(effects.has('[5,3]')).toBe(dashed); // the accessible silhouette is dashed, not only recoloured
+      expect(effects.has('[3,4]')).toBe(true); // the champion's veil ring
+      expect([errors.mock.calls, warnings.mock.calls]).toEqual([[], []]);
+    });
+
+    it('draws nothing when hidden, in attract, or without a flight, and fades once the #1 run ends', () => {
+      const { draw } = stage(false);
+      const s = quiet();
+      run(s, 120);
+      expect(tagOf(draw(s))).toBeGreaterThan(-1);
+      for (const off of [{ ghost: null }, {}, { ghost, attract: true }, { ghost: { tag: 'C9X', trace: [0] } }]) expect(tagOf(draw(s, off))).toBe(-1);
+      // a #1 run that was overrun at 1.5 s: its drone lingers for one more second
+      const short = { ...ghost, pose: ghost.pose!.slice(0, 16) };
+      const calls = draw(s, { ghost: short });
+      expect(calls[tagOf(calls)].fill).toBe('rgba(255,201,74,0.500)');
+      run(s, 40);
+      expect(tagOf(draw(s, { ghost: short }))).toBe(-1);
+    });
+  });
+});
+
 // ------------------------------------------------------- accessibility mode
 
 /** A canvas stand-in that records every 2D call with the fill colour in force. */
-function fakeCanvas(calls: Array<{ op: string; args: unknown[]; fill: unknown }> = []) {
+function fakeCanvas(calls: Array<{ op: string; args: unknown[]; fill: unknown; stroke?: unknown }> = []) {
   const ctx = new Proxy({} as Record<string | symbol, unknown>, {
     get: (t, k) => {
       if (k in t) return t[k];
       if (k === 'measureText') return () => ({ width: 10 });
       if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop: () => undefined });
-      return (...args: unknown[]) => void calls.push({ op: String(k), args, fill: t.fillStyle });
+      return (...args: unknown[]) => void calls.push({ op: String(k), args, fill: t.fillStyle, stroke: t.strokeStyle });
     },
   });
   return { width: 0, height: 0, getContext: () => ctx, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }) };
@@ -2879,7 +3141,7 @@ describe('landscape stick zone leaves ALPHA to the finger', () => {
 
 // ------------------------------------------------------------ font licenses
 
-describe('font licenses ship with the bundle', () => {
+describe('third-party licenses ship with the bundle', () => {
   const read = (path: string) => readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), 'utf8');
   /** Every @fontsource family the app bundles. */
   const fonts = [...new Set([...read('src/main.tsx').matchAll(/@fontsource\/([a-z-]+)\//g)].map((m) => m[1]))].sort();
@@ -2895,8 +3157,28 @@ describe('font licenses ship with the bundle', () => {
     expect(read('THIRD_PARTY_LICENSES.txt')).toBe(notices);
   });
 
+  /** Every library compiled into the JavaScript bundle: runtime dependencies, React's scheduler and the bundler's helpers. */
+  const libraries = (): Array<[string, string]> => {
+    const direct = Object.keys(JSON.parse(read('package.json')).dependencies).filter((d) => !d.startsWith('@fontsource/'));
+    const inherited = direct.flatMap((d) => Object.keys(JSON.parse(read(`node_modules/${d}/package.json`)).dependencies ?? {}));
+    const vite = read('node_modules/vite/LICENSE.md').split('# Licenses of bundled dependencies')[0];
+    const rolldown = read('node_modules/rolldown/LICENSE').split('end of terms and conditions')[0];
+    return [
+      ...[...direct, ...inherited].map((d): [string, string] => [d, read(`node_modules/${d}/LICENSE`)]),
+      ['vite', vite.slice(vite.indexOf('MIT License'))],
+      ['rolldown', rolldown],
+    ];
+  };
+
+  it('carries the notice of every library in the JavaScript bundle, verbatim', () => {
+    expect(libraries().map(([name]) => name).sort()).toEqual(['lucide-react', 'react', 'react-dom', 'rolldown', 'scheduler', 'vite']);
+    const notices = read('public/THIRD_PARTY_LICENSES.txt');
+    for (const [name, license] of libraries()) expect(notices, name).toContain(license.trim());
+  });
+
   it('ships them in the GitHub Pages bundle beside the WOFF2 files', () => {
     const shipped = read('docs/THIRD_PARTY_LICENSES.txt');
     for (const font of fonts) expect(shipped, 'run npm run build:pages').toContain(read(`node_modules/@fontsource/${font}/LICENSE`));
+    for (const [name, license] of libraries()) expect(shipped, `${name}: run npm run build:pages`).toContain(license.trim());
   });
 });

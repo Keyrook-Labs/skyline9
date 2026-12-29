@@ -6,7 +6,20 @@ A 60-second top-down tactical reflex arcade game built for a **Cloud9 fan booth*
 
 You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`, `BRAVO`) for 60.0 seconds against five hostile archetypes. A run takes about a minute, the controls can be learned from the screen in seconds, and the crowd behind the player can read every threat from across the booth.
 
+**Race the champion's ghost.** Take the #1 spot and your drone keeps flying: the **Live Visual Ghost Drone Replay** shows the next player on the same event and seed a translucent holographic drone in the arena, flying the path you flew, while the top bar tracks who is ahead. The **Cabinet-to-Phone QR handoff** then puts the same waves on their phone.
+
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
+
+## New in v2.9: Live Visual Ghost Drone Replay
+
+- **The #1 run flies beside you.** On a Daily or `?seed=` match whose Booth Top 5 leader has a recorded flight, a wireframe drone tagged `#1 C9X` replays that run in the arena, with a fading dotted trail and marks for its shots, veils and flashes. It is painted under relays, sniper lasers and hostiles, so it never hides one. See [Ghost drone and split](#ghost-drone-and-split-vs-1).
+- **One switch.** `H`, or a press on the `GHOST SPLIT` cell, hides and shows it. It is on by default.
+- **Small and safe to store.** Ten samples a second, 2.4 KB a run, kept for each ladder's #1 only and re-validated on read. Rows saved by earlier versions load unchanged, without a drone. The autopilot can't post a ghost.
+- **Every notice ships.** [`THIRD_PARTY_LICENSES.txt`](THIRD_PARTY_LICENSES.txt) now covers the JavaScript in the bundle (React, Lucide and the build runtime) as well as the fonts.
+
+![Live gameplay at 1280×800 on the C9-GDC27 seed with the champion's ghost: a translucent wireframe drone tagged #1 C9X flies above CENTER with a dotted trail behind it, while the player's drone fires a piercing railshot that a Shield Breacher deflects; the top bar reads GHOST SPLIT · C9X, −3,100 vs #1](docs_dev/screenshot-gameplay.png)
+
+![Match Report for the challenger on the same seed: rank A, C9X still #1 and ACE locked at #2 on the Booth Top 5, the white SCAN CHALLENGE QR tile under the stats, and the telemetry inspector at T+38s reading −7,500 vs #1 C9X, with the challenger's solid score curve under C9X's dashed one](docs_dev/screenshot-results.png)
 
 ## New in v2.8: booth hardening
 
@@ -15,7 +28,7 @@ All names, units, shapes and sounds are original. The project uses no third-part
 - **Offline booth instructions that work.** Serve `docs/` over HTTP with [one command](#offline-booth-gdc-floor-or-lan). Opening the page from disk shows a blank screen.
 - **Font licenses ship with the build.** [`THIRD_PARTY_LICENSES.txt`](THIRD_PARTY_LICENSES.txt) carries the SIL OFL 1.1 texts for Space Grotesk and JetBrains Mono and is published beside the fonts.
 
-## New in v2.7: from the booth QR to a phone
+## New in v2.7: Cabinet-to-Phone QR handoff
 
 A fan who scans **SCAN CHALLENGE** now gets a game they can play at once, on the same waves.
 
@@ -32,16 +45,12 @@ A fan who scans **SCAN CHALLENGE** now gets a game they can play at once, on the
 
 ## New in v2.5
 
-- **Live ghost split (`vs #1`).** Every Booth Top 5 run now keeps a 1 Hz score trace. Race the same event and seed and the top bar shows your split against the #1 run at the same second: `+1,420 vs #1` in emerald when you're ahead, `−680 vs #1` in amber when you're behind. With no trace to race it shows `RANK PACE`. See [Ghost split](#ghost-split-vs-1).
+- **Live ghost split (`vs #1`).** Every Booth Top 5 run now keeps a 1 Hz score trace. Race the same event and seed and the top bar shows your split against the #1 run at the same second: `+1,420 vs #1` in emerald when you're ahead, `−680 vs #1` in amber when you're behind. With no trace to race it shows `RANK PACE`. See [Ghost drone and split](#ghost-drone-and-split-vs-1).
 - **Accessibility mode (`A11Y`, `C` or `?cb=1`).** An Okabe-Ito colorblind-safe palette, hostile silhouettes told apart by shape alone, a high-contrast reticle, damped screen shake and no flashing. See [Accessibility mode](#accessibility-mode).
 
 ![A 1200×675 match result card downloaded from the game: GDC 2027 event badge, challenge seed C9-GDC27, S rank crest, pilot C9X, final score 029045, peak act III, Precision 37%, Parry 4, Chain ×47, the 60-second score / threat sparkline and the Scan Challenge QR bottom right](docs_dev/screenshot-matchcard.png)
 
 ![Booth mode attract screen at 1280×800: the autopilot firing a piercing railshot from a Smoke Veil over relay ALPHA, behind the SKYLINE 9 title, the PRESS ANY KEY OR GAMEPAD START prompt and the Booth Top 5 for GDC 2027 on seed C9-GDC27, with RANK PACE in the top bar](docs_dev/screenshot-attract.png)
-
-![Live gameplay at 1280×800 on the C9-GDC27 challenge seed, mid-match: the top bar reads GHOST SPLIT · NOV, +2,100 vs #1 in emerald; a piercing railshot crosses a Smoke Veil cloud; the Smoke Veil and Arc Flash cooldown arcs and the amber pierce pip ring the reticle; the dock shows the A11Y toggle and v2.5](docs_dev/screenshot-gameplay.png)
-
-![Match Report on seed C9-GDC27: S rank, C9X locked at #1 above NOV on the Booth Top 5, the white SCAN CHALLENGE QR tile under the stats, and the telemetry inspector at T+17s reading +1,650 vs #1 NOV, RELAYS 100%, COMBO ×9, with C9X's solid score curve over NOV's dashed one](docs_dev/screenshot-results.png)
 
 ## Run it
 
@@ -49,7 +58,7 @@ A fan who scans **SCAN CHALLENGE** now gets a game they can play at once, on the
 npm install
 npm run dev          # http://localhost:5173
 npm run typecheck    # tsc --strict, no emit
-npm test             # Vitest: 187 headless engine / seed / audio / gamepad / touch / telemetry / reticle HUD / ladder / ghost split + pace / QR / accessibility / match card / booth / autopilot / license / CSS tests
+npm test             # Vitest: 200 headless engine / seed / audio / gamepad / touch / telemetry / reticle HUD / ladder / ghost drone + split + pace / QR / accessibility / match card / booth / autopilot / license / CSS tests
 npm run build        # typecheck + production bundle in dist/
 npm run build:pages  # static GitHub Pages bundle in docs/ (+ docs/.nojekyll)
 ```
@@ -79,7 +88,7 @@ URL hooks for booth setup, screenshots, demos and QA:
 | `?event=GDC+2027` | Sets the booth event label shown in the attract subtitle and on the match result card, and keys the local ladder. Upper-cased, limited to letters, digits, space and `' . - # / + & :`, cut to 24 characters. Defaults to `SKY’S THE LIMIT 2026`. |
 | `?warm=30` | Fast-forwards the attract-mode demo bot by 30 simulated seconds before the first frame. |
 | `?preview=results` | Plays a full match on the Daily Seed (or the `?seed=` code) with the autopilot and opens the Match Report. The run is a preview: no **LOCK**, no rank, never saved to the ladder or raced as a ghost. |
-| `?qa` | Exposes a read-only `window.__SKYLINE9_QA__()` state probe (screen, timer, seed and spawn schedule, player, hostiles, stats, audio state) for headless browser QA. It never writes to the simulation. |
+| `?qa` | Exposes a read-only `window.__SKYLINE9_QA__()` state probe (screen, timer, seed and spawn schedule, player, hostiles, stats, audio state, ghost drone) for headless browser QA. It never writes to the simulation. |
 
 ## Controls
 
@@ -95,6 +104,7 @@ The attract screen carries the short version as a keycap strip: `WASD` Move · `
 | Drop in | Any key or click | `Start` or `A` | **TAP TO DROP IN** |
 | Rematch from the Match Report | `R` or `Space` | `Start` or `A` | **REMATCH** |
 | Lock your initials | Type 3 characters, then `Enter` | D-pad dials, `X` locks | Arrows above and below each slot, then **LOCK** |
+| Ghost drone on / off (during a match) | `H`, or click the split cell | — | Tap the split cell |
 | Daily or Challenge Seed / Open Play | `N` or the mode buttons on the attract screen | — | Mode buttons |
 | SFX on/off | `M` | Dock toggle | Speaker button |
 | Accessibility mode | `C` | Dock `A11Y` toggle | `A11Y` button |
@@ -153,9 +163,13 @@ All of the aim logic is pure and unit-tested in `src/game/touch.ts`. Portrait sh
 
 **Rank Pace.** When there is no ghost to race, the telemetry bar reads `RANK PACE` with the next score target and the points still needed: `NEXT: A 15,000`, then `NEXT: S 22,000`, then `NEXT: S+ 30,000`, then the current booth #1 score, and finally `BOOTH #1 PACE`. In the last 15 seconds the cell turns amber, so the queue behind the player can follow the chase.
 
-### Ghost split (`vs #1`)
+### Ghost drone and split (`vs #1`)
 
-On a Daily or `?seed=` run whose Booth Top 5 leader has a score trace, the same cell shows `GHOST SPLIT · C9X` (the leader's initials) and your lead or deficit:
+On a Daily or `?seed=` run whose Booth Top 5 leader has a recorded run, you race it two ways.
+
+**The drone.** The leader's run flies in the arena: a wireframe chevron tagged `#1 C9X`, replaying their position and aim, with a dotted trail behind it. A gold muzzle tick marks their shots, a dashed ring their veils and a short arc their flashes. In accessibility mode it is a dashed sky-blue silhouette with a yellow spine and tag, so shape tells it apart from your drone as well as colour. It sits under every relay, sightline and hostile, fades out if the leader's run was overrun, and `H` or a press on the split cell hides it. A Kiosk Mode timeout turns it back on for the next player.
+
+**The split.** The same cell shows `GHOST SPLIT · C9X` (the leader's initials) and your lead or deficit:
 
 | Cell | Meaning |
 | --- | --- |
@@ -163,7 +177,7 @@ On a Daily or `?seed=` run whose Booth Top 5 leader has a score trace, the same 
 | `−680 vs #1` (amber) | behind it |
 | `±0 vs #1` (white) | level |
 
-Both scores are read at the same whole second, so replaying the #1 run input for input shows `±0` all the way. A run that was overrun early holds its final score. Once your match ends the cell reads `FINAL SPLIT`, comparing final scores. The ghost is fixed at drop-in, so locking your initials doesn't swap it under you. Open Play rolls new waves every run and never shows a split. Ladder entries saved before v2.5 keep working; they just have no trace to race.
+Both scores are read at the same whole second, so replaying the #1 run input for input shows `±0` all the way. A run that was overrun early holds its final score. Once your match ends the cell reads `FINAL SPLIT`, comparing final scores. The ghost is fixed at drop-in, so locking your initials doesn't swap it under you. Open Play rolls new waves every run and never shows a split or a drone. Ladder entries from earlier versions keep working: v2.5 to v2.8 rows race on the split alone, and older rows have nothing to race.
 
 **Tempo.** The match runs in three acts: Opening Contact (0–20 s), Mid-Round Split (20–45 s) and Clutch Overtime (45–60 s). Spawn gaps tighten in each act. In the last 10 seconds a heartbeat pulse plays and the arena edges pulse crimson.
 
@@ -183,7 +197,7 @@ Add `?seed=C9-GDC27` to the URL and every screen opened with that link plays the
 
 ### Scan Challenge QR
 
-The Match Report shows a `SCAN CHALLENGE` tile, and the downloaded card carries the same link bottom right. A phone camera opens it on the same waves under the same event label, with [touch controls](#touch-controls). Ladders are saved per browser, so the booth's Top 5 and its ghost stay on the cabinet and the phone starts its own.
+The Match Report shows a `SCAN CHALLENGE` tile, and the downloaded card carries the same link bottom right. A phone camera opens it on the same waves under the same event label, with [touch controls](#touch-controls). Ladders are saved per browser: the cabinet keeps the booth's Top 5 and its champion's ghost, and the phone starts a ladder and ghost of its own.
 
 A cabinet served from `localhost` or a LAN address, as in the [offline booth](#offline-booth-gdc-floor-or-lan) setup, points the code at the public build (`https://keyrook-labs.github.io/skyline9/`), because a phone can't reach those. **COPY CHALLENGE LINK** still copies the cabinet's own address.
 
@@ -208,7 +222,7 @@ Press `C`, click `A11Y` in the dock, or open the game with `?cb=1`. The choice i
 
 The report shows score, rank, relays held, sniper locks broken with smoke, breachers cracked with flash, jams cut, peak combo, accuracy and time.
 
-**Local event ladder.** The Top 5 runs for this event and seed, saved in this browser's `localStorage`. Your run is previewed in its slot while you type, then **LOCK** saves it, along with its 1 Hz score trace (up to 61 integers) for the ghost split. Only runs a person played appear: the attract demo and `?preview=results` can't be saved. Unclaimed rows read `OPEN SLOT`.
+**Local event ladder.** The Top 5 runs for this event and seed, saved in this browser's `localStorage`. Your run is previewed in its slot while you type, then **LOCK** saves it, along with its 1 Hz score trace (up to 61 integers) for the split and its 10 Hz flight for the ghost drone. Only the #1 of a ladder keeps a flight. Only runs a person played appear: the attract demo and `?preview=results` can't be saved. Unclaimed rows read `OPEN SLOT`.
 
 Under the stats sits the **60-second Match Telemetry** sparkline. The engine records one sample per second (`t`, weakest and mean relay integrity, combo, peak multiplier that second, and the tactical events that happened that second), from `t = 0` to `t = 60`, or to the exact breach time on an early loss. The sparkline plots mean relay integrity in cyan (weakest relay as a faint cyan line), the stepped combo multiplier in amber, act boundaries at 20 s and 45 s, and small ticks in a reserved top band for Smoke Lock Breaks (mint), Flash Cracks (white), Jam Cuts (blue) and Breaches (full-height crimson). The trace is pure engine data, so the same seed and inputs give the same chart, and a test checks that the tick counts match the match stats exactly.
 
@@ -239,18 +253,18 @@ src/
     qr.ts           ISO/IEC 18004 QR encoder for the report tile and the card
     types.ts        Readonly config + plain-data state + GameEvent union
     arena.ts        Walls, relays, perches; Liang-Barsky ray/rect, ray/circle smoke occlusion, nav
-    engine.ts       Headless fixed-timestep (1/60 s) simulation, 1 Hz telemetry trace, attract-mode autopilot
+    engine.ts       Headless fixed-timestep (1/60 s) simulation, 1 Hz telemetry trace, 10 Hz ghost recorder, attract autopilot
     telemetry.ts    Pure sparkline + score-pace projection and replay-inspector readout
-    ghost.ts        1 Hz score trace, live split against the booth #1 run
+    ghost.ts        The booth #1 run: score trace and live split, flight codec and interpolation for the ghost drone
     a11y.ts         ?cb=1 flag, saved accessibility choice, reduced-motion shake damping
     gamepad.ts      Pure Gamepad API mapping: radial deadzone, buttons, edge detection, aim fallback
     touch.ts        Pure thumb controls: activation, floating stick, tap / hold / drag, smart aim and ability aim
     booth.ts        ?booth=1 flag, drop-in keys, Match Report key rules, D-pad initials, preview runs and the only path onto the ladder
-    renderer.ts     DPR-scaled Canvas 2D: cached blueprint layer, telegraphs, reticle arcs, act stingers, particles, minimap
+    renderer.ts     DPR-scaled Canvas 2D: cached blueprint layer, ghost drone, telegraphs, reticle arcs, act stingers, minimap
     audio.ts        WebAudio synth (gesture-gated, mutable): railshot, smoke hiss, flash sweep, lock hum, combo and lock-break escalation, act brass, heartbeat
     matchCard.ts    Result card: data model → layout → canvas paint, PNG export, Copy Result text
-    leaderboard.ts  localStorage Top 5 per event + seed, ?event= sanitizer
-    engine.test.ts  187 Vitest tests
+    leaderboard.ts  localStorage Top 5 per event + seed with the #1's ghost flight, ?event= sanitizer
+    engine.test.ts  200 Vitest tests
   App.tsx           44 px telemetry bar, canvas stage, attract overlay, Match Report, 36 px ability dock
   TouchDeck.tsx     The thumb deck overlay (pointer events → touch.ts state)
   styles.css        Cabinet chrome (palette tokens, hairlines, square corners) and the .is-touch phone layouts
@@ -270,9 +284,9 @@ Runtime dependencies: `react`, `react-dom`, `lucide-react` (a few small UI icons
 - [`docs_dev/DEMO_SCRIPT.md`](docs_dev/DEMO_SCRIPT.md): beat sheet for a demo video under 3 minutes
 - [`docs_dev/DEVPOST_SUBMISSION.md`](docs_dev/DEVPOST_SUBMISSION.md): ready-to-paste Devpost fields
 - [`docs_dev/JETBRAINS_AI_WORKFLOW.md`](docs_dev/JETBRAINS_AI_WORKFLOW.md): JetBrains run configurations, Junie guidelines and traceable verification loops
-- [`THIRD_PARTY_LICENSES.txt`](THIRD_PARTY_LICENSES.txt): SIL OFL 1.1 texts for the bundled fonts
+- [`THIRD_PARTY_LICENSES.txt`](THIRD_PARTY_LICENSES.txt): every third-party notice in the build (SIL OFL 1.1 fonts, React, Lucide, build runtime)
 - `.idea/runConfigurations/` (**Dev Server**, **Run Tests**, **Build Pages**) and `.junie/guidelines.md`: open the folder in WebStorm or IntelliJ IDEA and run them from the Run widget
 
 ## License
 
-Code: MIT, see [LICENSE](LICENSE). The bundled Space Grotesk and JetBrains Mono fonts are under the SIL Open Font License 1.1: see [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt), which also ships with the game as `docs/THIRD_PARTY_LICENSES.txt`.
+Code: MIT, see [LICENSE](LICENSE). The bundled Space Grotesk and JetBrains Mono fonts are under the SIL Open Font License 1.1, and the bundled libraries under MIT and ISC. [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) carries every notice and ships with the game as `docs/THIRD_PARTY_LICENSES.txt`.

@@ -1,7 +1,7 @@
 {
   "name": "skyline9-relay-override",
   "private": true,
-  "version": "2.8.0",
+  "version": "2.9.0",
   "description": "SKYLINE 9 // RELAY OVERRIDE: a 60-second tactical reflex arcade mini-game for a Cloud9 fan booth.",
   "license": "MIT",
   "type": "module",

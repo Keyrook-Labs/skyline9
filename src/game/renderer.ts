@@ -10,12 +10,14 @@ import {
   SPAWN_POINTS,
   WALLS,
   WORLD,
+  clamp,
   fitArena,
   raycast,
 } from './arena';
 import { shakeAmplitude } from './a11y';
-import { MODE_NAMES, TUNING, isPiercing } from './engine';
-import type { Enemy, GameEvent, GameState, Vec } from './types';
+import { MODE_NAMES, POSE_ACTION, POSE_HZ, TUNING, isPiercing } from './engine';
+import { poseAt, sinceAction, type Ghost } from './ghost';
+import type { Enemy, GameEvent, GameState, PoseSample, Vec } from './types';
 
 export const PALETTE = {
   carbon: '#0A0D12',
@@ -165,7 +167,21 @@ export interface ViewOptions {
   cursor: Vec | null;
   /** Real frame delta in seconds (for cosmetics). */
   frameDt: number;
+  /** The #1 run to fly beside the player; null or absent when there is none or it is hidden. */
+  ghost?: Ghost | null;
 }
+
+/** The ghost drone as this frame shows it. */
+interface GhostFrame {
+  tag: string;
+  pose: ReadonlyArray<PoseSample>;
+  at: { x: number; y: number; aim: number };
+  /** 1 while the #1 run is still flying, falling to 0 over the second after it ends. */
+  fade: number;
+}
+
+/** Ghost flight trail: one dot per pose sample over the last 1.4 s. */
+const GHOST_TRAIL = 14;
 
 /** Reticle HUD geometry in world units (1:1 with CSS pixels at 1280×800). */
 const ARC_RADIUS = 21;
@@ -814,6 +830,9 @@ export class Renderer {
     this.drawRelayFloor(s, dt);
     if (this.wallLayer) g.drawImage(this.wallLayer, 0, 0, WORLD.w, WORLD.h);
 
+    // under the relays, sightlines and hostiles, so the ghost can never hide one
+    const ghost = this.ghostFrame(s, view);
+    if (ghost) this.drawGhost(s, ghost);
     this.drawRelays(s);
     this.drawActStinger(s, view);
     this.drawJammerTethers(s);
@@ -826,9 +845,120 @@ export class Renderer {
     this.drawPulses(s);
     this.drawParticles(dt);
     this.drawCallouts(dt);
-    this.drawMinimap(s);
+    this.drawMinimap(s, ghost);
     this.drawOverlays(s, view, dt);
     this.drawReticle(s, view, dt);
+  }
+
+  private ghostFrame(s: GameState, view: ViewOptions): GhostFrame | null {
+    const pose = view.ghost?.pose;
+    if (!pose || view.attract || s.phase !== 'playing') return null;
+    const fade = 1 - Math.max(0, s.t - (pose.length - 1) / POSE_HZ);
+    const at = poseAt(pose, s.t);
+    return at && fade > 0 ? { tag: view.ghost!.tag, pose, at, fade } : null;
+  }
+
+  /**
+   * The booth #1 run flying beside you: a translucent wireframe drone, its
+   * dotted flight trail and a callsign. Cyan and gold, or a dashed sky-blue
+   * silhouette with the palette's amber (Okabe-Ito yellow) in accessibility mode.
+   */
+  private drawGhost(s: GameState, { tag, pose, at, fade }: GhostFrame): void {
+    const C = this.palette;
+    const g = this.ctx;
+    const holo = this.arcBlue;
+    const crown = this.gold;
+    const hair = Math.max(1.25, 1 / this.k); // at least a CSS px on a phone
+
+    this.bloom(at.x, at.y, 36, holo, 0.2 * fade);
+    // flight trail, newest first; dots that would pile up under a hovering drone are skipped
+    let prev = at;
+    const dot = this.a11y ? 3.5 : 3;
+    for (let i = 1; i <= GHOST_TRAIL && s.t - i / POSE_HZ >= 0; i++) {
+      const p = poseAt(pose, s.t - i / POSE_HZ)!;
+      if (Math.hypot(p.x - at.x, p.y - at.y) < 18 || Math.hypot(p.x - prev.x, p.y - prev.y) < 5) continue;
+      prev = p;
+      g.fillStyle = rgba(holo, (this.a11y ? 0.95 : 0.8) * (1 - i / (GHOST_TRAIL + 1)) * fade);
+      g.fillRect(p.x - dot / 2, p.y - dot / 2, dot, dot);
+    }
+
+    g.save();
+    g.translate(at.x, at.y);
+    g.rotate(at.aim);
+    // a shell slightly larger than your drone, so it still reads when you fly through it
+    g.scale(1.15, 1.15);
+    g.beginPath();
+    g.moveTo(18, 0);
+    g.lineTo(-11, -12);
+    g.lineTo(-6, 0);
+    g.lineTo(-11, 12);
+    g.closePath();
+    g.fillStyle = rgba(holo, 0.1 * fade);
+    g.fill();
+    if (this.a11y) g.setLineDash([5, 3]);
+    g.strokeStyle = rgba(holo, (this.a11y ? 1 : 0.85) * fade);
+    g.lineWidth = hair * (this.a11y ? 1.6 : 1.2);
+    g.stroke();
+    g.setLineDash([]);
+    // wireframe: wing struts and a gold spine
+    g.lineWidth = hair * 0.7;
+    g.strokeStyle = rgba(holo, 0.35 * fade);
+    g.beginPath();
+    g.moveTo(-11, -12);
+    g.lineTo(2, 0);
+    g.lineTo(-11, 12);
+    g.stroke();
+    g.strokeStyle = rgba(crown, 0.9 * fade);
+    g.beginPath();
+    g.moveTo(-6, 0);
+    g.lineTo(18, 0);
+    g.stroke();
+    if (sinceAction(pose, s.t, POSE_ACTION.shot, 0.1) !== null) {
+      g.lineWidth = hair * 1.6;
+      g.beginPath();
+      g.moveTo(21, 0);
+      g.lineTo(34, 0);
+      g.stroke();
+    }
+    const flash = sinceAction(pose, s.t, POSE_ACTION.flash, 0.35);
+    if (flash !== null) {
+      const grow = this.a11y ? 0.5 : flash / 0.35;
+      g.strokeStyle = rgba(holo, 0.8 * (1 - flash / 0.35) * fade);
+      g.lineWidth = hair * 1.6;
+      g.beginPath();
+      g.arc(0, 0, 24 + grow * 24, -TUNING.flashHalfAngle, TUNING.flashHalfAngle);
+      g.stroke();
+    }
+    g.restore();
+
+    const smoke = sinceAction(pose, s.t, POSE_ACTION.smoke, 0.6);
+    if (smoke !== null) {
+      const grow = this.a11y ? 0.5 : smoke / 0.6;
+      g.strokeStyle = rgba(holo, 0.8 * (1 - smoke / 0.6) * fade);
+      g.lineWidth = hair;
+      g.setLineDash([3, 4]);
+      g.beginPath();
+      g.arc(at.x, at.y, 22 + grow * 14, 0, Math.PI * 2);
+      g.stroke();
+      g.setLineDash([]);
+    }
+
+    // callsign above the drone, or below where a relay dome or the arena edge would cover it
+    const size = Math.round(Math.max(10, 8 / this.k));
+    const label = `#1 ${tag}`;
+    g.font = `700 ${size}px ${MONO}`;
+    const w = Math.ceil(g.measureText(label).width) + 8;
+    const h = size + 4;
+    const below = at.y < 28 + h || s.relays.some((r) => Math.abs(r.pos.x - at.x) < 46 && at.y > r.pos.y && at.y - r.pos.y < 50 + h);
+    const x = clamp(at.x - w / 2, 4, WORLD.w - 4 - w);
+    const y = below ? at.y + 22 : at.y - 22 - h;
+    g.fillStyle = rgba(C.carbon, 0.72 * fade);
+    g.fillRect(x, y, w, h);
+    g.fillStyle = rgba(crown, fade);
+    g.textAlign = 'left';
+    g.textBaseline = 'middle';
+    g.fillText(label, x + 4, y + h / 2 + 0.5);
+    g.textBaseline = 'alphabetic';
   }
 
   /** Architectural floor spotlights under each relay: cyan when healthy, crimson pulse under fire, dead metal once breached. */
@@ -1831,7 +1961,7 @@ export class Renderer {
     this.callouts = alive;
   }
 
-  private drawMinimap(s: GameState): void {
+  private drawMinimap(s: GameState, ghost: GhostFrame | null): void {
     const C = this.palette;
     const g = this.ctx;
     const m = MINIMAP;
@@ -1860,6 +1990,13 @@ export class Renderer {
     for (const c of s.cores) {
       g.fillStyle = C.amber;
       g.fillRect(m.x + c.pos.x * sc - 2, m.y + c.pos.y * sc - 2, 4, 4);
+    }
+    if (ghost) {
+      g.strokeStyle = rgba(this.arcBlue, 0.9 * ghost.fade);
+      g.lineWidth = 1;
+      g.beginPath();
+      g.arc(m.x + ghost.at.x * sc, m.y + ghost.at.y * sc, 3, 0, Math.PI * 2);
+      g.stroke();
     }
     g.fillStyle = C.crimson;
     for (const e of s.enemies) g.fillRect(m.x + e.pos.x * sc - 1.5, m.y + e.pos.y * sc - 1.5, 3, 3);

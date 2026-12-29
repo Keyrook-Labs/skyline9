@@ -7,7 +7,7 @@ This page documents how Skyline 9 is structured for JetBrains IDEs (WebStorm, In
 | File | Purpose |
 | --- | --- |
 | `.idea/runConfigurations/Dev_Server.xml` | npm run configuration **Dev Server** → `npm run dev` (Vite on http://localhost:5173) |
-| `.idea/runConfigurations/Run_Tests.xml` | npm run configuration **Run Tests** → `npm test` (Vitest, 187 tests) |
+| `.idea/runConfigurations/Run_Tests.xml` | npm run configuration **Run Tests** → `npm test` (Vitest, 200 tests) |
 | `.idea/runConfigurations/Build_Pages.xml` | npm run configuration **Build Pages** → `npm run build:pages` (static bundle in `docs/`) |
 | `.junie/guidelines.md` | Project rules for Junie and AI coding agents: determinism, 1280×800 and phone fit, default and Okabe-Ito colorblind palettes, match card safe area, original IP, untrusted input, ladder integrity, bundled licenses |
 | `.gitignore` | Ignores personal `.idea/` state while keeping `.idea/runConfigurations/` shared |
@@ -16,9 +16,23 @@ Open the folder in WebStorm, IntelliJ IDEA Ultimate or Rider (with the JavaScrip
 
 ## Development & verification loop
 
-1. **Gate every change with `Run Tests`:** runs all **187 Vitest tests** in `src/game/engine.test.ts` covering deterministic PRNG, line-of-sight geometry, Ghost Split-Delta, Okabe-Ito A11Y palettes, zero-dep ISO 18004 QR Reed-Solomon verification, mobile dual-thumb touch math, gamepad input, match card safe areas, ladder integrity and shipped licenses.
+1. **Gate every change with `Run Tests`:** runs all **200 Vitest tests** in `src/game/engine.test.ts` covering deterministic PRNG, line-of-sight geometry, the Live Visual Ghost Drone Replay and split, Okabe-Ito A11Y palettes, zero-dep ISO 18004 QR Reed-Solomon verification, mobile dual-thumb touch math, gamepad input, match card safe areas, ladder integrity and shipped third-party licenses.
 2. **Visual inspection via `Dev Server`:** URL hooks (`?preview=results`, `?warm=12&event=GDC+2027`, `?cb=1`, `?touch=1`) jump straight to any booth, accessibility, or QR-scanned mobile state.
 3. **Release check:** `npm run typecheck && npm test && npm run build && npm run build:pages && npm audit --omit=dev` (0 errors, 0 vulnerabilities). **Build Pages** rebuilds `docs/` from the IDE.
+
+## v2.9: the ghost drone, built inside the guardrails
+
+The Live Visual Ghost Drone Replay, which ships beside the Cabinet-to-Phone QR handoff, touches the engine, storage, the ladder and the renderer. Each guardrail it could break has a spec, so **Run Tests** holds the feature to the rules.
+
+| Rule in `.junie/guidelines.md` | What the feature does | Spec |
+| --- | --- | --- |
+| 1: deterministic, headless engine | `step()` samples the drone at 10 Hz of match time; the same seed and inputs give the same flight | `records the drone every 0.1 s of match time, t = 0 through 60, hit-stops included` |
+| 7: untrusted storage, old rows load | `sanitizePose()` drops a malformed or oversized flight and keeps the row; v2.8 rows race on numbers | `drops a tampered or oversized flight on load, keeping the row and its split`, `loads v2.8 rows, which have no flight, and races their split without a drone` |
+| 8: bots never reach the ladder | Flights are saved only through `lockRun()` | `is never overwritten by the autopilot, even by a far bigger score` |
+| 4: both palettes, never over a threat | Cyan and gold, or a dashed sky-blue and amber silhouette, painted under relays and hostiles | `flies a whole run in … with no errors, painted under the relays` |
+| 9: licenses ship with the assets | The notices now cover every library in the JavaScript bundle | `carries the notice of every library in the JavaScript bundle, verbatim` |
+
+Playback accuracy has its own spec, `stays on the real drone through all 60 s, at every fixed step and in between`.
 
 ## Traceable loops (v2.8)
 

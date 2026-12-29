@@ -220,6 +220,18 @@ export type GameEvent =
   | { type: 'heartbeat'; intensity: number }
   | { type: 'end'; survived: boolean };
 
+/** What the drone did in the 0.1 s a pose sample closes: 0 nothing, 1 railshot, 2 Smoke Veil, 3 Arc Flash. */
+export type PoseAction = 0 | 1 | 2 | 3;
+
+/** One 10 Hz sample of the drone's flight, replayed as the ghost drone. */
+export interface PoseSample {
+  x: number;
+  y: number;
+  /** Aim angle in radians. */
+  aim: number;
+  action: PoseAction;
+}
+
 export interface GameState {
   readonly config: GameConfig;
   rng: number;
@@ -258,4 +270,8 @@ export interface GameState {
   /** Tactical events and peak multiplier accumulated since the last telemetry sample. */
   telemetryPending: TelemetryEvent[];
   telemetryPeakMult: number;
+  /** 10 Hz flight trace: sample k is the drone at t = k / 10. */
+  pose: PoseSample[];
+  /** The strongest action since the last pose sample. */
+  posePending: PoseAction;
 }

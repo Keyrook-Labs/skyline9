@@ -150,6 +150,10 @@ kbd {
 .pace.split .v { font-size: 15px; font-weight: 800; }
 .pace.split.ahead .v { color: var(--mint); }
 .pace.split.behind .v { color: var(--amber); }
+/* the split cell doubles as the ghost drone's switch: the H keycap lights gold while it flies */
+button.pace { text-align: left; }
+.pace.holo .k kbd { margin-left: 4px; padding: 0 3px; font-size: 8px; letter-spacing: 0; color: var(--gold); border-color: var(--gold); }
+.pace.holo-off .k kbd { color: var(--dim); border-color: var(--faint); }
 /* combo multiplier badge */
 .mult {
   display: inline-block;
@@ -853,6 +857,7 @@ html:has(.cab.is-touch) body { overscroll-behavior: none; }
   .cab.is-touch .combo .v { font-size: 14px; }
   .cab.is-touch .bar .pace { flex: 1 1 0; min-width: 0; overflow: hidden; }
   .cab.is-touch .pace .v { font-size: 11px; }
+  .cab.is-touch .pace .k kbd { display: none; }
   .cab.is-touch .bar .relays { gap: 8px; }
   .cab.is-touch .relay { column-gap: 4px; row-gap: 2px; }
   .cab.is-touch .relay .rid,

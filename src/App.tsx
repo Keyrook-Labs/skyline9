@@ -42,7 +42,7 @@ import {
   type BoardEntry,
 } from './game/leaderboard';
 import { padAimPoint, padStep, pickPad, releasedButtons, releasedMenu, type PadFrame } from './game/gamepad';
-import { ghostFor, liveSplit, type Ghost, type Split } from './game/ghost';
+import { ghostFor, liveSplit, poseAt, type Ghost, type Split } from './game/ghost';
 import {
   EVENT_LABELS,
   TICK_BAND,
@@ -121,6 +121,8 @@ interface Hud {
   split: Split;
   /** Initials of the ghost being raced. */
   rival: string | null;
+  /** The #1 run has a flight trace, so its ghost drone can fly. */
+  drone: boolean;
   over: boolean;
 }
 
@@ -143,6 +145,7 @@ function snapshot(s: GameState, ghost: Ghost | null = null): Hud {
     lockOnYou: lock,
     split: liveSplit(s, ghost?.trace),
     rival: ghost?.tag ?? null,
+    drone: !!ghost?.pose,
     over: s.phase === 'over',
   };
 }
@@ -583,6 +586,9 @@ export default function App() {
   const a11yRef = useRef(a11y);
   /** The #1 run being raced, captured at drop-in so saving your own run never swaps it. */
   const ghostRef = useRef<Ghost | null>(null);
+  /** Ghost drone shown (H, or a press on the split cell). On until a player hides it. */
+  const [ghostOn, setGhostOnState] = useState(true);
+  const ghostOnRef = useRef(true);
   // lazy: building and warming the demo match on every render would burn a booth PC
   const [firstGame] = useState(() => warm(attractGame(daily.seed), warmSeconds));
   const gameRef = useRef<GameState>(firstGame);
@@ -659,6 +665,14 @@ export default function App() {
     glideRef.current = g;
     setGlideState(g);
   }, []);
+  const setGhostOn = useCallback((on: boolean) => {
+    ghostOnRef.current = on;
+    setGhostOnState(on);
+  }, []);
+  /** Only a ghost that can actually be drawn can be switched, so H never hides a later one unseen. */
+  const toggleGhost = useCallback(() => {
+    if (ghostRef.current?.pose) setGhostOn(!ghostOnRef.current);
+  }, [setGhostOn]);
   const toggleA11y = useCallback(() => {
     const on = !a11yRef.current;
     a11yRef.current = on;
@@ -850,6 +864,7 @@ export default function App() {
         touch: touchOnRef.current,
         stats: { ...s.stats },
         relays: s.relays.map((r) => r.integrity),
+        ghost: ghostRef.current && { tag: ghostRef.current.tag, on: ghostOnRef.current, at: poseAt(ghostRef.current.pose ?? [], s.t) },
       };
     };
     return () => {
@@ -1026,6 +1041,7 @@ export default function App() {
                 ? input.current.mouse
                 : null,
         frameDt,
+        ghost: ghostOnRef.current ? ghostRef.current : null,
       });
       frames += 1;
       if (frames % 3 === 0) setHud(snapshot(gameRef.current, ghostRef.current));
@@ -1034,8 +1050,9 @@ export default function App() {
         if (frames % 15 === 0) setIdleLeft(Math.max(0, Math.ceil((IDLE_MS - idle) / 1000)));
         if (idle > IDLE_MS) {
           goAttract();
-          // the next passer-by gets the cabinet's own seed, whatever the last player picked
+          // the next passer-by gets the cabinet's own seed and the ghost, whatever the last player picked
           setMode(HOME_MODE);
+          setGhostOn(true);
         }
       }
       raf = requestAnimationFrame(loop);
@@ -1046,7 +1063,7 @@ export default function App() {
       ro.disconnect();
       rendererRef.current = null;
     };
-  }, [daily, store, goAttract, setMode, setScreen, startMatch, saveTag, dial]);
+  }, [daily, store, goAttract, setMode, setScreen, startMatch, saveTag, dial, setGhostOn]);
 
   // ---------------------------------------------------------------- keyboard
   useEffect(() => {
@@ -1085,6 +1102,7 @@ export default function App() {
       }
       // playing
       if (key === 'Escape') return goAttract();
+      if (key === 'h') return e.repeat ? undefined : toggleGhost();
       // !repeat: a key still held from the drop-in must not throw an ability
       if (!e.repeat && (key === 'q' || key === ' ')) input.current.smokeQueued = true;
       else if (!e.repeat && (key === 'e' || key === 'Shift')) input.current.flashQueued = true;
@@ -1108,7 +1126,7 @@ export default function App() {
       window.removeEventListener('keyup', onUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [goAttract, saveTag, setEntry, setGlide, setKiosk, setMode, startMatch, toggleA11y, toggleFullscreen, toggleSfx]);
+  }, [goAttract, saveTag, setEntry, setGlide, setKiosk, setMode, startMatch, toggleA11y, toggleFullscreen, toggleGhost, toggleSfx]);
 
   // ----------------------------------------------------------------- pointer
   /** A finger (or pen) while the thumb deck is up: it aims and fires instead of steering the cursor. */
@@ -1255,6 +1273,21 @@ export default function App() {
             <span className="k">AUTOPILOT</span>
             <span className="v">PREVIEW RUN</span>
           </div>
+        ) : racing && hud.drone && !hud.over ? (
+          // while the #1 ghost is flying, its split cell is also its switch
+          <button
+            type="button"
+            className={`cell kv pace split holo ${hud.split.status} ${ghostOn ? '' : 'holo-off'}`}
+            onClick={toggleGhost}
+            aria-pressed={ghostOn}
+            aria-label={`Ghost drone of ${hud.rival}`}
+            title="Show or hide the ghost drone (H)"
+          >
+            <span className="k">
+              {ghostOn ? 'GHOST SPLIT' : 'DRONE OFF'} · {hud.rival} <kbd>H</kbd>
+            </span>
+            <span className="v">{hud.split.text}</span>
+          </button>
         ) : racing ? (
           <div className={`cell kv pace split ${hud.split.status}`} aria-live="off">
             <span className="k">
@@ -1671,7 +1704,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v2.8</div>
+        <div className="dev">v2.9</div>
       </footer>
     </div>
   );

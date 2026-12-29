@@ -16,7 +16,7 @@ The design choices follow from these constraints:
 | Readable from two metres | 7-colour palette with fixed meanings: blue = you and your relays, crimson = hostile, amber = bonus or warning, mint = a counter landed, chalk = neutral. No hue is used decoratively. |
 | No reading required | Shape-first enemies (chevron, diamond, hex ring, kite + shield arc). Telegraphs are geometric: the sniper's laser band narrows from 18 px to 2 px over 1.3 s, so the watching crowd can feel the timing. |
 | Short sessions with a skill ceiling | Combo tiers (×2 / ×3 / ×4) unlock a piercing railshot at ×3, so a good player's last 15 seconds look visibly different from a beginner's. |
-| A public, comparable result | A Daily Seed shared by every cabinet, `?seed=` challenge links for head-to-head play, a scan-to-challenge QR (§8), a local Top 5 ladder per event and seed, a live split against the #1 run (§6), and a downloadable 1200×675 result card. |
+| A public, comparable result | A Daily Seed shared by every cabinet, `?seed=` challenge links for head-to-head play, a scan-to-challenge QR (§8), a local Top 5 ladder per event and seed, the #1 run's ghost drone and live split (§6), and a downloadable 1200×675 result card. |
 | The queue outlasts the cabinet | The QR opens the same waves on the fan's phone, with thumb controls (§9). |
 | Not every player sees red against green | Accessibility mode (§7): Okabe-Ito hues, hostile shapes told apart by corner count, a bold reticle and reduced motion, one key or `?cb=1` away. |
 | Booth staff aren't developers | `?booth=1` opens the broadcast attract layout with Kiosk Mode on: dev chrome is hidden and the cabinet returns to attract after 20 s idle. `K` toggles Kiosk Mode, `F` goes fullscreen. Audio starts only after a user gesture, and the demo bot never makes sound. |
@@ -113,7 +113,7 @@ The look is meant to resemble a piece of tournament hardware rather than a web d
 - a blueprint grid with coordinate ticks, corner brackets and hatched cover walls on the arena;
 - one accent per meaning, never decorative gradients. The only gradients are the attract-screen legibility scrim and the clutch vignette.
 
-## 6. Ghost split pacing
+## 6. Ghost drone and split
 
 A rank target tells a player how far they have to go. A split against the current #1 tells them, and the queue behind them, whether they are winning right now.
 
@@ -123,6 +123,15 @@ A rank target tells a player how far they have to go. A split against the curren
 - **Fixed at drop-in.** The ghost is read once when the match starts, so locking your own initials never swaps the target under your final split.
 - **Storage.** Traces are kept only for the Top 5 of each ladder; ranks 6–50 keep their score without one. Stored traces are untrusted: anything other than 1–61 finite, non-negative numbers is dropped, and the row stays.
 - **On the report.** The HUD split is gone the moment the match ends, so the Match Report keeps the whole race: your score curve and the ghost's (dashed) on one scale, topped by the higher of the two, plus a strip marking each second as ahead or behind. Scrubbing reads `Δ` at that second. A run overrun mid-second is compared at the next whole second, the same rule the trace is stored with, so a replay of the #1 run reads `±0` at every second, early losses included.
+
+### The ghost drone
+
+A number tells the queue who is ahead. A second drone shows them why: where the champion was, what they aimed at and when they threw a veil.
+
+- **Flight.** The engine samples the drone ten times per second of match time (`t = k / 10`, `k = 0 … 600`): position, aim, and the strongest action in that window (shot, then smoke, then flash). Samples are keyed to match time, so hit-stop freezes never skew them.
+- **Storage.** `encodePose` packs each sample into 24 bits (x 9, y 8, aim 5, action 2) as four base64url characters: 2,406 characters for a full run. Only the #1 of each ladder keeps its flight. If `localStorage` is full, flights are dropped before any score. A stored flight needs the format tag, whole samples and at most 601 of them; anything else is dropped and the row stays.
+- **Playback.** Position is linear between samples and aim turns along the shortest arc. Over a full 60 s autopilot run the replayed position stays under 2 px from the original on average and always within 12 px (the drone's radius), which a test checks at every 1/60 s step.
+- **Out of the way.** The ghost is painted over the floor and walls and under relays, sightlines, hostiles and your own drone, so it can't hide a threat. A #1 run that was overrun fades out a second after it ended. `H`, or a press on the split cell, hides it.
 
 ## 7. Accessibility mode
 
@@ -153,7 +162,7 @@ A link on a booth screen or in a shared image is only useful if a fan can open i
 - **Encoder.** `qr.ts` follows ISO/IEC 18004: byte mode, versions 1–40, levels L and M, Reed-Solomon over GF(256) with polynomial `0x11D`, block interleaving, finder, timing, alignment, format and version patterns, and all eight masks scored with the four penalty rules.
 - **Level and size.** A bigger module scans from further away, so the encoder takes level M unless L allows a larger whole-pixel module in the same box. The standard link becomes V5-M at 3 px per module in the 135 px report tile and V4-L at 4 px in the 164 px card tile. If a module would be under 2 px, no code is drawn.
 - **Contrast.** Carbon on white with at least 4 quiet modules on every side, in the default and the accessibility palette.
-- **Verification.** The unit tests read challenge-link symbols (versions 1–10, every mask, both levels) back with a separate decoder that checks both format copies, requires zero Reed-Solomon syndromes in every block and checks terminator and padding. One symbol is pinned module for module to Apple's CoreImage encoder, and version capacities are checked up to V40. The suite has 187 tests.
+- **Verification.** The unit tests read challenge-link symbols (versions 1–10, every mask, both levels) back with a separate decoder that checks both format copies, requires zero Reed-Solomon syndromes in every block and checks terminator and padding. One symbol is pinned module for module to Apple's CoreImage encoder, and version capacities are checked up to V40. The suite has 200 tests.
 
 ## 9. Touch controls: from the booth QR to a phone
 

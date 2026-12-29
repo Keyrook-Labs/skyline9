@@ -4,7 +4,7 @@
  * schedule at the same event. Only real runs from this cabinet appear on it.
  */
 import { rankFor } from './engine';
-import { sanitizeTrace } from './ghost';
+import { sanitizePose, sanitizeTrace } from './ghost';
 import type { Rank } from './types';
 
 export interface BoardEntry {
@@ -18,6 +18,8 @@ export interface BoardEntry {
   at: number;
   /** Score at each whole second (index = t), for the live split. Absent on runs saved before v2.5. */
   trace?: number[];
+  /** 10 Hz flight (`encodePose`) for the ghost drone. Only the #1 keeps it; absent on runs saved before v2.9. */
+  pose?: string;
 }
 
 export interface KeyValueStore {
@@ -79,8 +81,19 @@ function readAll(store: KeyValueStore): BoardEntry[] {
       if (!tag || typeof e.partition !== 'string' || typeof e.score !== 'number' || !Number.isFinite(e.score) || e.score < 0) return [];
       const score = Math.round(e.score);
       const trace = sanitizeTrace(e.trace);
+      const pose = sanitizePose(e.pose);
       return [
-        { tag, score, rank: rankFor(score), partition: e.partition, peakCombo: Number(e.peakCombo) || 0, accuracy: Number(e.accuracy) || 0, at: Number(e.at) || 0, ...(trace && { trace }) },
+        {
+          tag,
+          score,
+          rank: rankFor(score),
+          partition: e.partition,
+          peakCombo: Number(e.peakCombo) || 0,
+          accuracy: Number(e.accuracy) || 0,
+          at: Number(e.at) || 0,
+          ...(trace && { trace }),
+          ...(pose && { pose }),
+        },
       ];
     });
   } catch {
@@ -103,18 +116,23 @@ export function saveEntry(
   if (!tag) return { board: loadBoard(store, entry.partition, size), position: 0 };
   const all = readAll(store);
   all.push({ ...entry, tag });
-  // keep storage bounded: best 50 per partition, traces only for the Top 5
+  // keep storage bounded: best 50 per partition, traces for the Top 5, a flight for the #1 alone
   const byPart = new Map<string, BoardEntry[]>();
   for (const e of all) byPart.set(e.partition, [...(byPart.get(e.partition) ?? []), e]);
   const trimmed = [...byPart.values()].flatMap((list) =>
     sortEntries(list)
       .slice(0, 50)
-      .map((e, i) => (i < size ? e : { ...e, trace: undefined })),
+      .map((e, i) => ({ ...e, trace: i < size ? e.trace : undefined, pose: i === 0 ? e.pose : undefined })),
   );
   try {
     store.setItem(STORAGE_KEY, JSON.stringify(trimmed));
   } catch {
-    /* storage full or blocked: board still works in-memory */
+    try {
+      // storage full: flights are the bulk of it, so give them up before any score
+      store.setItem(STORAGE_KEY, JSON.stringify(trimmed.map((e) => ({ ...e, pose: undefined }))));
+    } catch {
+      /* storage blocked: board still works in-memory */
+    }
   }
   const board = loadBoard({ getItem: () => JSON.stringify(trimmed), setItem: () => undefined }, entry.partition, size);
   const idx = board.findIndex((e) => e.at === entry.at && e.tag === tag && e.score === Math.round(entry.score));
