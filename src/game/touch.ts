@@ -64,7 +64,8 @@ export const STICK_ZONE_MIN = 112;
 export function stickZone(w: number, h: number): { width: number; height: number } {
   const { k, ox } = fitArena(w, h);
   const alphaEdge = ox + (RELAYS[0].pos.x - RELAY_RADIUS) * k;
-  return { width: Math.round(clamp(alphaEdge - RELAY_CLEARANCE, STICK_ZONE_MIN, w * 0.4)), height: Math.round(h * 0.6) };
+  const minW = Math.min(STICK_ZONE_MIN, Math.max(48, alphaEdge - RELAY_CLEARANCE));
+  return { width: Math.round(clamp(alphaEdge - RELAY_CLEARANCE, minW, w * 0.4)), height: Math.round(h * 0.6) };
 }
 
 // --------------------------------------------------------------- gestures

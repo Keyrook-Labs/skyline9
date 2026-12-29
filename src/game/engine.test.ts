@@ -3182,3 +3182,20 @@ describe('third-party licenses ship with the bundle', () => {
     for (const [name, license] of libraries()) expect(shipped, `${name}: run npm run build:pages`).toContain(license.trim());
   });
 });
+
+describe('v2.9.1 adversarial polish guards', () => {
+  it('isolates the v2 booth ladder from legacy pre-v2.9 preview pollution in localStorage', () => {
+    expect(STORAGE_KEY).toBe('skyline9.booth.v2');
+    const store = memoryStore();
+    store.setItem('skyline9.booth.v1', JSON.stringify([{ tag: 'C9X', score: 99999, rank: 'S+', partition: 'GDC 2027|C9-GDC27', peakCombo: 5, accuracy: 90, at: 1 }]));
+    expect(loadBoard(store, 'GDC 2027|C9-GDC27')).toEqual([]);
+  });
+
+  it('keeps the landscape stick zone strictly clear of ALPHA even on compact 540x360 viewports', () => {
+    for (const [w, h] of [[540, 360], [640, 360], [844, 390], [932, 430]]) {
+      const { k, ox } = fitArena(w, h);
+      const alphaEdge = ox + (RELAYS[0].pos.x - RELAY_RADIUS) * k;
+      expect(stickZone(w, h).width, `${w}x${h}`).toBeLessThan(alphaEdge);
+    }
+  });
+});

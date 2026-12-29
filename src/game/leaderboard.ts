@@ -27,7 +27,8 @@ export interface KeyValueStore {
   setItem(key: string, value: string): void;
 }
 
-export const STORAGE_KEY = 'skyline9.booth.v1';
+/** v2 schema isolates clean human-only runs + 10 Hz ghost flights from legacy pre-v2.9 preview runs. */
+export const STORAGE_KEY = 'skyline9.booth.v2';
 export const BOARD_SIZE = 5;
 export const OPEN_PARTITION = 'OPEN-PLAY';
 
