@@ -1,6 +1,8 @@
 # SKYLINE 9 // RELAY OVERRIDE
 
-> **Play Now (60fps Browser Arcade, 0 login):** **[https://keyrook-labs.github.io/skyline9/](https://keyrook-labs.github.io/skyline9/)** · **Custom Booth Label:** [`?event=GDC+2027`](https://keyrook-labs.github.io/skyline9/?event=GDC+2027) · **Head-to-Head:** [`?seed=C9-GDC27`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027) · **Booth cabinet:** [`?booth=1`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027&booth=1) · **On a phone:** scan the Match Report's QR and play with your thumbs
+> **Play Now (60fps Browser Arcade, 0 login):** **[https://keyrook-labs.github.io/skyline9/](https://keyrook-labs.github.io/skyline9/)** · **Custom Booth Label:** [`?event=GDC+2027`](https://keyrook-labs.github.io/skyline9/?event=GDC+2027) · **Head-to-Head:** [`?seed=C9-GDC27`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027) · **Booth cabinet:** [`?booth=1`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027&booth=1) · **On a phone:** scan the Match Report's QR and play with your thumbs · **Overhead wall:** [`?screen=spectator&demo=1`](https://keyrook-labs.github.io/skyline9/?screen=spectator&demo=1) · **Staff console:** [`?screen=ops`](https://keyrook-labs.github.io/skyline9/?screen=ops)
+
+**Judging?** [`JUDGE.md`](JUDGE.md) is the 30-second path. [`AI_SHOWCASE.md`](AI_SHOWCASE.md) is the AI workflow story.
 
 A 60-second top-down tactical reflex arcade game built for a **Cloud9 fan booth** at GDC or an esports LAN. Entry for the Cloud9 x JetBrains *Sky's The Limit* Hackathon 2026, Category 3 (Event Mini Game).
 
@@ -9,6 +11,19 @@ You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`
 **Race the champion's ghost.** Take the #1 spot and your drone keeps flying: the **Live Visual Ghost Drone Replay** shows the next player on the same event and seed a translucent holographic drone in the arena, flying the path you flew, while the top bar tracks who is ahead. The **Cabinet-to-Phone QR handoff** then puts the same waves on their phone.
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
+
+## New in v3.0: Booth Broadcast OS
+
+One booth PC now runs a three-screen tournament, with no Wi-Fi and no server.
+
+- **Overhead Crowd Broadcast Wall** (`?screen=spectator`). Jumbotron score and countdown, the ghost pace bar against `#1`, three relay pillars, a tactical play-by-play, the live Booth Top 5 and a scan-to-race QR, sized to be read from across the booth. `&demo=1` shows all of it in one tab from the autopilot.
+- **Booth Staff Ops** (`?screen=ops`). Push a new event name and tournament seed to the running kiosk and wall, export the Top 5 as CSV, reset the event ladder, send the kiosk back to attract, and launch or copy every booth link.
+- **Offline sync.** The windows talk over `BroadcastChannel('skyline9.booth.v1')`, with `localStorage` events as the fallback. See [Booth Broadcast OS](#booth-broadcast-os).
+- **Gameplay is unchanged.** `WALL` and `OPS` links appear on the attract screen and the Match Report only. At 1280×800 with a frozen clock, a frame of play differs from v2.9.1 only in the version tag.
+
+![Spectator Wall at 1280×800 on seed C9-GDC27 (?screen=spectator&demo=1): a huge live score and clutch-overtime countdown, an emerald +2,950 lead over the #1 C9X ghost on the pace bar, the ALPHA, CENTER and BRAVO relay pillars, the play-by-play feed, the Booth Top 5 and the scan-to-race QR](docs_dev/screenshot-spectator.png)
+
+![Booth Staff Ops console at 1280×800 with a player mid-run: event name and challenge seed editor, live kiosk score, clock and relays, launch and copy links for the kiosk, wall and phone, and the Booth Top 5 with CSV export and ladder reset](docs_dev/screenshot-ops.png)
 
 ## New in v2.9: Live Visual Ghost Drone Replay
 
@@ -58,7 +73,7 @@ A fan who scans **SCAN CHALLENGE** now gets a game they can play at once, on the
 npm install
 npm run dev          # http://localhost:5173
 npm run typecheck    # tsc --strict, no emit
-npm test             # Vitest: 200 headless engine / seed / audio / gamepad / touch / telemetry / reticle HUD / ladder / ghost drone + split + pace / QR / accessibility / match card / booth / autopilot / license / CSS tests
+npm test             # Vitest: 242 headless engine / seed / audio / gamepad / touch / telemetry / reticle HUD / ladder / ghost drone + split + pace / QR / accessibility / match card / booth / autopilot / booth broadcast / license / CSS tests
 npm run build        # typecheck + production bundle in dist/
 npm run build:pages  # static GitHub Pages bundle in docs/ (+ docs/.nojekyll)
 ```
@@ -77,16 +92,21 @@ python3 -m http.server 8080 -d docs    # then open http://localhost:8080/?booth=
 
 The cabinet needs no internet. Its QR codes point at the public HTTPS build (`https://keyrook-labs.github.io/skyline9/`), so a phone on mobile data can join at once.
 
+For the [overhead wall and staff console](#booth-broadcast-os), open `http://localhost:8080/?screen=spectator` and `http://localhost:8080/?screen=ops` in the same browser on the same PC, or click **WALL** and **OPS** on the cabinet's attract screen.
+
 URL hooks for booth setup, screenshots, demos and QA:
 
 | URL | Effect |
 | --- | --- |
 | `?seed=C9-GDC27` | [Head-to-head challenge](#head-to-head-challenge-seeds): seeded runs play the waves this code generates. It replaces the Daily Seed on the attract screen. Upper-cased, limited to `A-Z`, `0-9` and `-`, cut to 16 characters; a value with no letter or digit falls back to the Daily Seed. Combines with `?event=`. |
 | `?booth=1` | [Booth mode](#booth-mode-and-kiosk-mode): the broadcast attract layout with Kiosk Mode on. Combines with `?seed=` and `?event=`. |
+| `?screen=spectator` | The [overhead Crowd Broadcast Wall](#booth-broadcast-os). It follows a kiosk in another window of the same browser, and flies the autopilot demo until there is one. |
+| `?screen=spectator&demo=1` | The wall pinned to the autopilot demo, whether or not a kiosk is open. |
+| `?screen=ops` | The [Booth Staff Ops console](#booth-broadcast-os). |
 | `?touch=1` | [Touch controls](#touch-controls) on any device, for testing or a touchscreen cabinet. Shared links and QR codes never carry it. |
 | `?cb=1` | [Accessibility mode](#accessibility-mode): colorblind palette, shape-coded hostiles, bold reticle and reduced motion. It is remembered in this browser until the `A11Y` toggle turns it off. |
 | `?event=GDC+2027` | Sets the booth event label shown in the attract subtitle and on the match result card, and keys the local ladder. Upper-cased, limited to letters, digits, space and `' . - # / + & :`, cut to 24 characters. Defaults to `SKY’S THE LIMIT 2026`. |
-| `?warm=30` | Fast-forwards the attract-mode demo bot by 30 simulated seconds before the first frame. |
+| `?warm=30` | Fast-forwards the attract-mode demo bot by 30 simulated seconds before the first frame. On the wall demo it sets the starting second (default 24). |
 | `?preview=results` | Plays a full match on the Daily Seed (or the `?seed=` code) with the autopilot and opens the Match Report. The run is a preview: no **LOCK**, no rank, never saved to the ladder or raced as a ghost. |
 | `?qa` | Exposes a read-only `window.__SKYLINE9_QA__()` state probe (screen, timer, seed and spawn schedule, player, hostiles, stats, audio state, ghost drone) for headless browser QA. It never writes to the simulation. |
 
@@ -207,7 +227,35 @@ A cabinet served from `localhost` or a LAN address, as in the [offline booth](#o
 
 Open the cabinet with `?booth=1` for an unattended booth monitor. The title, the prompt and the Booth Top 5 sit around the edges, and the autopilot plays the real engine behind them. It breaks sniper locks with smoke, flashes breacher shields and jammer tethers, ducks behind cover when a sniper locks it while the smoke is recharging, and rotates between the three relays when they are quiet. When its match ends, the next one starts. **COPY LINK · BOOTH MODE** on the normal attract screen copies a `?booth=1` link with the current event label and challenge seed.
 
-Booth mode starts with Kiosk Mode on, and `K` toggles it on any cabinet. Kiosk Mode hides the dev footer, and after 20 s without input on the Match Report (or mid-match, if the player walks away) it returns to attract on the cabinet's home seed. Press `F` for fullscreen. Audio only starts after the first click or key press, and the autopilot is always silent. The game can't stop the display from sleeping, so set the booth PC's display sleep to never.
+Booth mode starts with Kiosk Mode on, and `K` toggles it on any cabinet. Kiosk Mode hides the dev footer, and after 20 s without input on the Match Report (or mid-match, if the player walks away) it returns to attract on the cabinet's home seed. Press `F` for fullscreen. **WALL** and **OPS** links open the [Booth Broadcast OS](#booth-broadcast-os) windows. Audio only starts after the first click or key press, and the autopilot is always silent. The game can't stop the display from sleeping, so set the booth PC's display sleep to never.
+
+## Booth Broadcast OS
+
+Three windows of one browser on one booth PC: the player's kiosk, a wall on an overhead screen, and a console for staff. Nothing crosses the network.
+
+| Window | Open | What it does |
+| --- | --- | --- |
+| Kiosk | the game, usually with `?booth=1` | Publishes a snapshot about ten times a second while a match or the attract demo runs, once a second on the report, and at once on any screen, ladder or callout change. |
+| Spectator Wall | `?screen=spectator` | Follows the kiosk. `C` switches the colorblind palette and `F` goes fullscreen. |
+| Staff Ops | `?screen=ops` | Controls the event and seed and reads the ladder. |
+
+**Setting up.** Open the kiosk, click **WALL** (bottom right of the attract screen, or in the Match Report header), drag that window to the overhead display and press `F`. Open **OPS** on the staff's screen the same way. Every window you watch must be visible, because browsers pause hidden tabs: the wall flies its demo while an idle kiosk is hidden, and shows **PAUSED** if a player's kiosk is.
+
+**What the wall shows.** Live score and countdown (red in the last 10 seconds), act and combo, and a ghost pace bar: emerald when ahead of `#1`, amber when behind, with the champion to beat on attract and Rank Pace when there is no ghost. Then three relay pillars, a play-by-play (`LOCK BROKEN +250`, `SHIELD CRACKED ×2`, `JAM CUT +200`, `OVERDRIVE // CD RESET`, `COMBO ×4`, multi-kills, breaches and act breaks), the Booth Top 5 and a QR for the seed on screen.
+
+**The demo.** With no kiosk, or with `&demo=1`, the wall flies the real engine with a deterministic autopilot, starting 24 seconds in, racing a champion on the booth's seed. It uses this browser's real ladder when it has runs. Otherwise it shows a `DEMO LADDER` of autopilot runs, marked **NOT SAVED**. The demo never writes to storage.
+
+**Staff Ops.**
+
+- **Push live.** A new event name or challenge seed reaches the kiosk and wall at once on attract. While a run or its report is on screen it is queued, so a run never moves to another ladder. The kiosk's URL updates too, so a reload keeps it.
+- **Send kiosk to attract.** Takes a second click while a player is mid-run.
+- **Export Top 5 CSV.** RFC 4180, with a byte-order mark for Excel. Cells that start like a spreadsheet formula are prefixed with `'`.
+- **Reset event ladder.** Two clicks within 4 seconds. It clears the saved runs for the current event and seed only, including the #1 ghost.
+- **Launch and copy.** Kiosk, wall and demo links, and the phone challenge URL.
+
+**Limits.** `BroadcastChannel` and `localStorage` stay inside one browser profile on one computer, so a second laptop or a phone can't join the wall. The console has no password: anyone at the booth keyboard can click **OPS**.
+
+**Protocol.** `src/game/boothSync.ts` defines the messages (`STATE`, `HELLO`, `BYE`, `SET_CONFIG`, `TRIGGER_ATTRACT`, `CLEAR_LADDER`) and validates every one on receipt. Where `BroadcastChannel` is missing, the same messages travel as `storage` events on `skyline9.booth.mailbox.v1`.
 
 ## Accessibility mode
 
@@ -264,10 +312,18 @@ src/
     audio.ts        WebAudio synth (gesture-gated, mutable): railshot, smoke hiss, flash sweep, lock hum, combo and lock-break escalation, act brass, heartbeat
     matchCard.ts    Result card: data model → layout → canvas paint, PNG export, Copy Result text
     leaderboard.ts  localStorage Top 5 per event + seed with the #1's ghost flight, ?event= sanitizer
-    engine.test.ts  200 Vitest tests
-  App.tsx           44 px telemetry bar, canvas stage, attract overlay, Match Report, 36 px ability dock
+    boothSync.ts    Booth Broadcast OS: validated messages, BroadcastChannel / storage transport, kiosk snapshot, wall state, CSV
+    boothDemo.ts    The Spectator Wall's autopilot demo
+    engine.test.ts  202 Vitest tests
+    boothSync.test.ts  40 Vitest tests for the broadcast layer
+  App.tsx           44 px telemetry bar, canvas stage, attract overlay, Match Report, 36 px ability dock; publishes to the booth channel
+  SpectatorWall.tsx ?screen=spectator, the overhead broadcast wall
+  OpsConsole.tsx    ?screen=ops, the booth staff console
   TouchDeck.tsx     The thumb deck overlay (pointer events → touch.ts state)
+  Mark.tsx, QrSvg.tsx, clipboard.ts  Brand glyph, QR symbol and copy fallback shared by the screens
+  main.tsx          Picks the game, the wall or the console from ?screen=
   styles.css        Cabinet chrome (palette tokens, hairlines, square corners) and the .is-touch phone layouts
+  booth.css         Wall and console layouts, every rule under .wall or .ops
 ```
 
 The engine never touches the DOM, `Math.random` or the wall clock. `step(state, input)` advances exactly one 1/60 s tick and appends `GameEvent`s, which the renderer turns into particles and the audio layer turns into sound. Given the same seed and the same inputs, a match replays bit-for-bit, and the test suite asserts this. See [`docs_dev/METHODOLOGY.md`](docs_dev/METHODOLOGY.md) for the reasoning and the math.
@@ -276,10 +332,13 @@ Runtime dependencies: `react`, `react-dom`, `lucide-react` (a few small UI icons
 
 ## Submission kit
 
+- [`JUDGE.md`](JUDGE.md): the 30-second judge path
+- [`AI_SHOWCASE.md`](AI_SHOWCASE.md): the AI workflow story, for the Best AI-Powered Workflow Story bonus
 - [`docs_dev/ARCHITECTURE.svg`](docs_dev/ARCHITECTURE.svg): module diagram
 - `docs_dev/screenshot-attract.png`, `docs_dev/screenshot-gameplay.png`, `docs_dev/screenshot-results.png`: 1280×800 headless Chrome captures (the gameplay and results frames come from real mouse + keyboard sessions driven over the Chrome DevTools Protocol)
 - `docs_dev/screenshot-matchcard.png`: a 1200×675 result card downloaded from the game in the same kind of session
 - `docs_dev/screenshot-mobile.png`: touch play on an emulated 844×390 phone (2× pixel ratio) with real touch events
+- `docs_dev/screenshot-spectator.png`, `docs_dev/screenshot-ops.png`: the wall and the console following a live kiosk in another window of the same headless Chrome
 - [`docs_dev/METHODOLOGY.md`](docs_dev/METHODOLOGY.md): design rationale, determinism, occlusion math, game feel
 - [`docs_dev/DEMO_SCRIPT.md`](docs_dev/DEMO_SCRIPT.md): beat sheet for a demo video under 3 minutes
 - [`docs_dev/DEVPOST_SUBMISSION.md`](docs_dev/DEVPOST_SUBMISSION.md): ready-to-paste Devpost fields

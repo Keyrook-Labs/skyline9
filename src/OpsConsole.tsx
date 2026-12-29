@@ -1,0 +1,366 @@
+/**
+ * `?screen=ops`: the booth staff console. It sets the event label and the
+ * tournament seed, watches the kiosk, exports and resets the event ladder, and
+ * opens the other booth screens. Everything stays inside this browser.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import './booth.css';
+import Mark from './Mark';
+import { copyText } from './clipboard';
+import { loadA11y } from './game/a11y';
+import {
+  NO_KIOSK,
+  configFromSearch,
+  configUrl,
+  csvFilename,
+  followKiosk,
+  homeModeFor,
+  homeSeed,
+  kioskLive,
+  kioskUrl,
+  ladderCsv,
+  mobileUrl,
+  normalizeConfig,
+  openBoothLink,
+  partitionFor,
+  relayTone,
+  sameConfig,
+  screenUrl,
+  type BoothConfig,
+  type BoothLink,
+  type BoothScreen,
+} from './game/boothSync';
+import { EVENT_LABEL_MAX, DEFAULT_EVENT_LABEL, STORAGE_KEY, browserStore, clearPartition, loadBoard } from './game/leaderboard';
+import { SEED_CODE_MAX } from './game/challenge';
+import { ROMAN, formatScore, rankTone } from './game/matchCard';
+import { dailySeed } from './game/prng';
+
+/** A second click within this window confirms a destructive action. */
+const CONFIRM_MS = 4000;
+const SCREEN_LABEL: Record<BoothScreen, string> = { attract: 'ATTRACT', playing: 'PLAYER MID-RUN', results: 'MATCH REPORT' };
+const TRANSPORT_LABEL: Record<BoothLink['transport'], string> = {
+  'broadcast-channel': 'BroadcastChannel',
+  'local-storage': 'localStorage events',
+  none: 'unavailable in this browser',
+};
+
+const draftOf = (c: BoothConfig) => ({ event: c.event === DEFAULT_EVENT_LABEL ? '' : c.event, seed: c.seed ?? '' });
+
+type Armed = 'reset' | 'attract' | null;
+
+export default function OpsConsole() {
+  const daily = useMemo(() => dailySeed(), []);
+  const store = useMemo(() => browserStore(), []);
+  const [a11y] = useState(() => loadA11y(window.location.search, store));
+  const [config, setConfig] = useState(() => configFromSearch(window.location.search));
+  const configRef = useRef(config);
+  const [draft, setDraft] = useState(() => draftOf(config));
+  const [transport, setTransport] = useState<BoothLink['transport']>('broadcast-channel');
+  /** Set by the URL, a push or typing: after that the console never adopts a kiosk's config. */
+  const owned = useRef(['event', 'seed'].some((k) => new URLSearchParams(window.location.search).has(k)));
+  const [pushed, setPushed] = useState(false);
+  const [kiosk, setKiosk] = useState(NO_KIOSK);
+  const [, setClock] = useState(0);
+  const [boardVersion, setBoardVersion] = useState(0);
+  const [armed, setArmed] = useState<Armed>(null);
+  const [notice, setNotice] = useState('');
+  const [copied, setCopied] = useState<{ what: string; ok: boolean } | null>(null);
+  const linkRef = useRef<BoothLink | null>(null);
+  const fromRef = useRef(`ops-${Math.random().toString(36).slice(2, 10)}`);
+  const armTimer = useRef(0);
+  const copyTimer = useRef(0);
+
+  const adopt = useCallback((next: BoothConfig) => {
+    configRef.current = next;
+    setConfig(next);
+    setDraft(draftOf(next));
+    window.history.replaceState(window.history.state, '', configUrl(window.location.href, next));
+  }, []);
+
+  useEffect(() => {
+    document.title = 'SKYLINE 9 · BOOTH OPS';
+    const link = openBoothLink();
+    linkRef.current = link;
+    setTransport(link.transport);
+    let state = NO_KIOSK;
+    const off = link.subscribe((msg) => {
+      const next = followKiosk(state, msg, performance.now());
+      if (next === state) return;
+      state = next;
+      setKiosk(next);
+      if (next.snapshot && !owned.current && !sameConfig(next.snapshot.config, configRef.current)) adopt(next.snapshot.config);
+    });
+    link.post({ type: 'HELLO', from: fromRef.current });
+    // re-render so a silent kiosk shows as offline
+    const tick = window.setInterval(() => setClock((n) => n + 1), 500);
+    // the kiosk saving a run in another window
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY) setBoardVersion((n) => n + 1);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.clearInterval(tick);
+      window.removeEventListener('storage', onStorage);
+      off();
+      link.close();
+      linkRef.current = null;
+    };
+  }, [adopt]);
+
+  const home = homeSeed(config, daily);
+  const partition = partitionFor(homeModeFor(config), daily, config);
+  const board = useMemo(() => loadBoard(store, partition), [store, partition, boardVersion]);
+  const stored = useMemo(() => loadBoard(store, partition, Infinity).length, [store, partition, boardVersion]);
+  const live = kioskLive(kiosk, performance.now());
+  const snapshot = live ? kiosk.snapshot : null;
+  const preview = normalizeConfig(draft.event, draft.seed);
+
+  const arm = (what: Armed) => {
+    window.clearTimeout(armTimer.current);
+    setArmed(what);
+    if (what) armTimer.current = window.setTimeout(() => setArmed(null), CONFIRM_MS);
+  };
+
+  const push = (e: FormEvent) => {
+    e.preventDefault();
+    owned.current = true;
+    adopt(preview);
+    linkRef.current?.post({ type: 'SET_CONFIG', from: fromRef.current, config: preview });
+    setPushed(true);
+    setNotice('');
+  };
+
+  const sendToAttract = () => {
+    // ending a player's run takes a second click
+    if (snapshot?.screen === 'playing' && armed !== 'attract') return arm('attract');
+    arm(null);
+    linkRef.current?.post({ type: 'TRIGGER_ATTRACT', from: fromRef.current });
+  };
+
+  const resetLadder = () => {
+    if (armed !== 'reset') return arm('reset');
+    arm(null);
+    const gone = clearPartition(store, partition);
+    linkRef.current?.post({ type: 'CLEAR_LADDER', from: fromRef.current, partition });
+    setBoardVersion((n) => n + 1);
+    setNotice(`CLEARED ${gone} ${gone === 1 ? 'RUN' : 'RUNS'}`);
+  };
+
+  const exportCsv = () => {
+    const blob = new Blob([ladderCsv(board, { event: config.event, seed: home.label })], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = csvFilename(config.event, home.label);
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const copy = (what: string, text: string) => {
+    void copyText(text).then((ok) => {
+      window.clearTimeout(copyTimer.current);
+      setCopied({ what, ok });
+      copyTimer.current = window.setTimeout(() => setCopied(null), 2000);
+    });
+  };
+
+  const elsewhere = snapshot && !sameConfig(snapshot.config, config) ? snapshot.config : null;
+  const status = !pushed
+    ? elsewhere
+      ? `KIOSK IS ON ${elsewhere.event} · ${elsewhere.seed ?? 'DAILY SEED'} · PUSH TO SWITCH IT`
+      : ''
+    : !snapshot
+      ? 'NO KIOSK CONNECTED · THE LAUNCH LINKS CARRY THIS CONFIG'
+      : !elsewhere
+        ? 'LIVE ON THE KIOSK'
+        : snapshot.pending
+          ? 'QUEUED · APPLIES WHEN THE CURRENT RUN AND REPORT END'
+          : 'SENT · WAITING FOR THE KIOSK';
+
+  const href = window.location.href;
+  const links: Array<[string, string]> = [
+    ['KIOSK URL', kioskUrl(href, config)],
+    ['SPECTATOR URL', screenUrl(href, 'spectator', config)],
+    ['MOBILE CHALLENGE URL', mobileUrl(href, config, daily)],
+  ];
+
+  return (
+    <div className={`ops ${a11y ? 'is-a11y' : ''}`}>
+      <header className="ops-head">
+        <Mark />
+        <div className="wall-brand">
+          <b>SKYLINE 9</b>
+          <span>// BOOTH OPS</span>
+        </div>
+        <div className="ops-current">
+          {config.event} · {config.seed ?? `DAILY ${daily.label}`}
+        </div>
+        <div className={`wall-status ${live ? 'live' : 'off'}`} role="status">
+          <i aria-hidden />
+          <span>{snapshot ? `KIOSK ONLINE · ${SCREEN_LABEL[snapshot.screen]}${snapshot.paused ? ' · WINDOW HIDDEN' : ''}` : 'NO KIOSK CONNECTED'}</span>
+        </div>
+      </header>
+
+      <main className="ops-grid">
+        <section className="panel" aria-labelledby="ops-config">
+          <h2 id="ops-config">TOURNAMENT CONFIG</h2>
+          <form onSubmit={push}>
+            <label>
+              <span>EVENT NAME</span>
+              <input
+                name="event"
+                value={draft.event}
+                maxLength={EVENT_LABEL_MAX}
+                placeholder={DEFAULT_EVENT_LABEL}
+                autoComplete="off"
+                onChange={(e) => {
+                  owned.current = true;
+                  setDraft({ ...draft, event: e.target.value });
+                }}
+              />
+            </label>
+            <label>
+              <span>CHALLENGE SEED</span>
+              <input
+                name="seed"
+                value={draft.seed}
+                maxLength={SEED_CODE_MAX}
+                placeholder={`BLANK = DAILY SEED ${daily.label}`}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => {
+                  owned.current = true;
+                  setDraft({ ...draft, seed: e.target.value });
+                }}
+              />
+            </label>
+            <p className="ops-preview">
+              GOES LIVE AS <b>{preview.event}</b> · <b>{preview.seed ?? `DAILY ${daily.label}`}</b>
+            </p>
+            <button type="submit" className="primary">
+              PUSH LIVE TO KIOSK + WALL
+            </button>
+            <p className="ops-note" role="status">
+              {status}
+            </p>
+          </form>
+        </section>
+
+        <section className="panel" aria-labelledby="ops-kiosk">
+          <h2 id="ops-kiosk">LIVE KIOSK</h2>
+          {snapshot ? (
+            <>
+              <dl className="ops-stats">
+                <div>
+                  <dt>SCORE</dt>
+                  <dd>{formatScore(snapshot.score)}</dd>
+                </div>
+                <div>
+                  <dt>TIME LEFT</dt>
+                  <dd>{snapshot.timeLeft.toFixed(1)}</dd>
+                </div>
+                <div>
+                  <dt>ACT</dt>
+                  <dd>{ROMAN[snapshot.act]}</dd>
+                </div>
+                <div>
+                  <dt>SEED</dt>
+                  <dd>{snapshot.seed}</dd>
+                </div>
+              </dl>
+              <ul className="ops-relays">
+                {snapshot.relays.map((r) => (
+                  <li key={r.id} className={relayTone(r)}>
+                    <span>{r.id}</span>
+                    <b>{r.breached ? 'OFF' : Math.ceil(r.integrity)}</b>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="ops-empty">Open a kiosk in this browser and it appears here. The Spectator Wall follows it on its own.</p>
+          )}
+          <button className={armed === 'attract' ? 'danger' : ''} onClick={sendToAttract} disabled={!snapshot}>
+            {armed === 'attract' ? 'CLICK AGAIN · ENDS THE PLAYER’S RUN' : 'SEND KIOSK TO ATTRACT'}
+          </button>
+        </section>
+
+        <section className="panel" aria-labelledby="ops-launch">
+          <h2 id="ops-launch">LAUNCH &amp; SHARE</h2>
+          <div className="ops-launch">
+            <a className="btn" href={kioskUrl(href, config)} target="_blank" rel="noopener">
+              OPEN KIOSK ↗
+            </a>
+            <a className="btn" href={screenUrl(href, 'spectator', config)} target="_blank" rel="noopener">
+              OPEN SPECTATOR WALL ↗
+            </a>
+            <a className="btn" href={screenUrl(href, 'spectator', config, { demo: true })} target="_blank" rel="noopener">
+              SPECTATOR DEMO ↗
+            </a>
+          </div>
+          {links.map(([name, url]) => (
+            <div key={name} className="ops-link">
+              <span className="k">{name}</span>
+              <span className="url">{url}</span>
+              <button onClick={() => copy(name, url)} aria-label={`Copy ${name}`}>
+                {copied?.what === name ? (copied.ok ? 'COPIED' : 'FAILED') : 'COPY'}
+              </button>
+            </div>
+          ))}
+        </section>
+
+        <section className="panel" aria-labelledby="ops-ladder">
+          <h2 id="ops-ladder">
+            BOOTH TOP 5 <span>{config.event} · {home.label}</span>
+          </h2>
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>TAG</th>
+                <th>SCORE</th>
+                <th>RANK</th>
+                <th>ACCURACY</th>
+                <th>PEAK</th>
+              </tr>
+            </thead>
+            <tbody>
+              {board.length ? (
+                board.map((e, i) => (
+                  <tr key={`${e.at}-${e.tag}-${i}`}>
+                    <td>{i + 1}</td>
+                    <td>{e.tag}</td>
+                    <td>{formatScore(e.score)}</td>
+                    <td className={`tone-${rankTone(e.rank)}`}>{e.rank}</td>
+                    <td>{Math.round(e.accuracy * 100)}%</td>
+                    <td>×{e.peakCombo}</td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={6} className="ops-empty">
+                    No runs locked on this event and seed yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          <div className="ops-actions">
+            <button onClick={exportCsv} disabled={!board.length}>
+              EXPORT TOP 5 CSV
+            </button>
+            <button className={armed === 'reset' ? 'danger' : ''} onClick={resetLadder} disabled={!stored}>
+              {armed === 'reset' ? `CLICK AGAIN · CLEARS ${stored} ${stored === 1 ? 'RUN' : 'RUNS'}` : 'RESET EVENT LADDER'}
+            </button>
+            <span className="ops-note" role="status">
+              {notice}
+            </span>
+          </div>
+        </section>
+      </main>
+
+      <footer className="ops-foot">
+        ZERO-WI-FI SYNC · {TRANSPORT_LABEL[transport]} between windows of this browser on this PC · no server, no network
+      </footer>
+    </div>
+  );
+}

@@ -763,6 +763,15 @@ button.pace { text-align: left; }
 .dev { display: flex; align-items: center; min-width: 0; overflow: hidden; flex-shrink: 1; padding: 0 8px; border-left: 1px solid var(--line); font-size: 9px; letter-spacing: 0.1em; color: var(--faint); white-space: nowrap; }
 .is-kiosk .dev { display: none; }
 
+/* quick links to the Spectator Wall and Ops console: on the attract screen and the report, never in the dock */
+.booth-links { display: flex; gap: 4px; font-family: var(--mono); }
+.booth-links a { padding: 0 8px; border: 1px solid var(--line); font-size: 9px; font-weight: 700; letter-spacing: 0.16em; line-height: 18px; color: var(--dim); text-decoration: none; background: rgba(10, 13, 18, 0.86); }
+.booth-links a:hover { border-color: var(--blue); color: var(--chalk); }
+.booth-links a:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
+.booth-tab { position: absolute; right: 8px; bottom: 6px; cursor: default; }
+/* negative margin: the report header keeps its height */
+.card-h .booth-links { margin: -4px 0; }
+
 @keyframes blink {
   50% { opacity: 0; }
 }
@@ -781,6 +790,8 @@ button.pace { text-align: left; }
 /* no pull-to-refresh from a thumb dragged down the screen */
 html:has(.cab.is-touch),
 html:has(.cab.is-touch) body { overscroll-behavior: none; }
+.cab.is-touch .booth-tab,
+.cab.is-touch .booth-links { display: none; }
 .cab.is-touch .actions kbd,
 .cab.is-touch .lock kbd { display: none; }
 .cell.tools { display: none; }
@@ -1042,6 +1053,8 @@ html:has(.cab.is-touch) body { overscroll-behavior: none; }
 
 /* Okabe-Ito colorblind-safe tokens, mirroring CB_PALETTE in renderer.ts.
    Fills go flat so every state reads as one distinct hue. */
+.wall.is-a11y,
+.ops.is-a11y,
 .cab.is-a11y {
   --blue: #56b4e9;
   --mint: #56b4e9;

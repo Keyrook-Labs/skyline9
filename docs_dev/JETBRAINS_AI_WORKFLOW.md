@@ -7,7 +7,7 @@ This page documents how Skyline 9 is structured for JetBrains IDEs (WebStorm, In
 | File | Purpose |
 | --- | --- |
 | `.idea/runConfigurations/Dev_Server.xml` | npm run configuration **Dev Server** → `npm run dev` (Vite on http://localhost:5173) |
-| `.idea/runConfigurations/Run_Tests.xml` | npm run configuration **Run Tests** → `npm test` (Vitest, 200 tests) |
+| `.idea/runConfigurations/Run_Tests.xml` | npm run configuration **Run Tests** → `npm test` (Vitest, 242 tests) |
 | `.idea/runConfigurations/Build_Pages.xml` | npm run configuration **Build Pages** → `npm run build:pages` (static bundle in `docs/`) |
 | `.junie/guidelines.md` | Project rules for Junie and AI coding agents: determinism, 1280×800 and phone fit, default and Okabe-Ito colorblind palettes, match card safe area, original IP, untrusted input, ladder integrity, bundled licenses |
 | `.gitignore` | Ignores personal `.idea/` state while keeping `.idea/runConfigurations/` shared |
@@ -16,9 +16,22 @@ Open the folder in WebStorm, IntelliJ IDEA Ultimate or Rider (with the JavaScrip
 
 ## Development & verification loop
 
-1. **Gate every change with `Run Tests`:** runs all **200 Vitest tests** in `src/game/engine.test.ts` covering deterministic PRNG, line-of-sight geometry, the Live Visual Ghost Drone Replay and split, Okabe-Ito A11Y palettes, zero-dep ISO 18004 QR Reed-Solomon verification, mobile dual-thumb touch math, gamepad input, match card safe areas, ladder integrity and shipped third-party licenses.
-2. **Visual inspection via `Dev Server`:** URL hooks (`?preview=results`, `?warm=12&event=GDC+2027`, `?cb=1`, `?touch=1`) jump straight to any booth, accessibility, or QR-scanned mobile state.
+1. **Gate every change with `Run Tests`:** runs all **242 Vitest tests** in `src/game/engine.test.ts` and `src/game/boothSync.test.ts`, covering deterministic PRNG, line-of-sight geometry, the Live Visual Ghost Drone Replay and split, Okabe-Ito A11Y palettes, zero-dep ISO 18004 QR Reed-Solomon verification, mobile dual-thumb touch math, gamepad input, match card safe areas, ladder integrity, the booth broadcast layer and shipped third-party licenses.
+2. **Visual inspection via `Dev Server`:** URL hooks (`?preview=results`, `?warm=12&event=GDC+2027`, `?cb=1`, `?touch=1`, `?screen=spectator&demo=1`, `?screen=ops`) jump straight to any booth, broadcast, accessibility, or QR-scanned mobile state.
 3. **Release check:** `npm run typecheck && npm test && npm run build && npm run build:pages && npm audit --omit=dev` (0 errors, 0 vulnerabilities). **Build Pages** rebuilds `docs/` from the IDE.
+
+## v3.0: the Booth Broadcast OS, built inside the guardrails
+
+The Spectator Wall, the Staff Ops console and their sync protocol reuse the engine, the ladder and the QR encoder. Each guardrail they could break has a spec. The story of how they were built and checked is in [`AI_SHOWCASE.md`](../AI_SHOWCASE.md).
+
+| Rule in `.junie/guidelines.md` | What the feature does | Spec |
+| --- | --- | --- |
+| 3: a zero-shift cabinet | **WALL** and **OPS** links sit on the attract screen and the report, never in the dock | `wires every action into the App, saving nothing outside lockRun` |
+| 4: the visual language | `booth.css` keeps square corners, no glow, no blur, no purple | `holds the cabinet visual language: square corners, no glow, blur or purple` |
+| 7: untrusted input | Every channel message is validated before use | `drops anything malformed, oversized or from another protocol` |
+| 8: bots never reach the ladder | The wall demo builds its stand-in ladder in memory | `never touches storage` |
+| 10: offline and local | `BroadcastChannel` or `storage` events only | `makes no network calls anywhere in the broadcast layer` |
+| 10: a run never moves ladders | A config push waits for the run and report | `queues it while a run or its report is up, so the run never moves ladders` |
 
 ## v2.9: the ghost drone, built inside the guardrails
 

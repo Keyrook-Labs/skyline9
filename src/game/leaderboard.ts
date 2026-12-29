@@ -140,6 +140,19 @@ export function saveEntry(
   return { board, position: idx + 1 };
 }
 
+/** Staff Ops reset: drop every run saved under one ladder key. Returns how many went; other ladders stay. */
+export function clearPartition(store: KeyValueStore, partition: string): number {
+  const all = readAll(store);
+  const keep = all.filter((e) => e.partition !== partition);
+  if (keep.length === all.length) return 0;
+  try {
+    store.setItem(STORAGE_KEY, JSON.stringify(keep));
+  } catch {
+    return 0;
+  }
+  return all.length - keep.length;
+}
+
 /** Where a score would land before the tag is entered (1-based, 0 = off board). */
 export function projectedPosition(store: KeyValueStore, partition: string, score: number): number {
   const board = loadBoard(store, partition);
