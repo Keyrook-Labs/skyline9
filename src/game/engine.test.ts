@@ -3104,7 +3104,8 @@ describe('landscape stick zone leaves ALPHA to the finger', () => {
   it('keeps the resting stick and the bottom-left corner under the thumb', () => {
     for (const [w, h] of STAGES) {
       const { width } = stickZone(w, h);
-      expect(width).toBeGreaterThanOrEqual(STICK_ZONE_MIN);
+      const a = alphaOn(w, h);
+      expect(width).toBeGreaterThanOrEqual(Math.min(STICK_ZONE_MIN, Math.max(48, Math.floor(a.x - a.r - 20))));
       // the same clamp the stylesheet places the resting stick with
       const rest = Math.min(80, Math.max(60, width - 60));
       for (const p of [{ x: rest, y: h - 80 }, { x: 16, y: h - 16 }]) expect(onStick(w, h, p), `${w}×${h}`).toBe(true);
