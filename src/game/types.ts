@@ -156,6 +156,20 @@ export interface ActBanner {
 /** Tactical moments marked on the 60-second Match Telemetry sparkline. */
 export type TelemetryEvent = 'lockBreak' | 'shieldCrack' | 'jamCut' | 'breach';
 
+/** Peak moments carry match time at the fixed tick where they happened. */
+export type ClutchHighlight =
+  | { kind: 'overdrive'; t: number; combo: number }
+  | { kind: 'lockBreak'; t: number; ms: number }
+  | { kind: 'shieldCrack'; t: number; count: number }
+  | { kind: 'zeroBreach'; t: number };
+
+export interface ClutchPeaks {
+  overdrive?: Extract<ClutchHighlight, { kind: 'overdrive' }>;
+  lockBreak?: Extract<ClutchHighlight, { kind: 'lockBreak' }>;
+  shieldCrack?: Extract<ClutchHighlight, { kind: 'shieldCrack' }>;
+  lastCrack?: Extract<ClutchHighlight, { kind: 'shieldCrack' }>;
+}
+
 /** One 1 Hz telemetry sample. `t` is whole seconds (the final sample of an early loss may be fractional). */
 export interface TelemetrySample {
   t: number;
@@ -192,6 +206,7 @@ export interface MatchResult {
   mode: RunMode;
   /** 1 Hz Match Telemetry trace: samples[0] at t=0 through samples[60] at t=60 on a full run. */
   timeline: TelemetrySample[];
+  highlights: ClutchHighlight[];
 }
 
 export type GameEvent =
@@ -200,12 +215,12 @@ export type GameEvent =
   | { type: 'deflect'; pos: Vec; angle: number }
   | { type: 'kill'; pos: Vec; kind: EnemyKind; points: number; combo: number; multiplier: number }
   | { type: 'multikill'; pos: Vec; count: number }
-  | { type: 'comboTier'; multiplier: number }
+  | { type: 'comboTier'; multiplier: number; pos: Vec; angle: number }
   | { type: 'comboDrop' }
   | { type: 'smoke'; pos: Vec; r: number }
   | { type: 'flash'; pos: Vec; angle: number; affected: number }
   | { type: 'stun'; pos: Vec }
-  | { type: 'crack'; pos: Vec }
+  | { type: 'crack'; pos: Vec; angle: number }
   | { type: 'jamCancel'; pos: Vec; points: number }
   | { type: 'lockStart'; pos: Vec }
   | { type: 'lockBroken'; pos: Vec; points: number }
@@ -215,7 +230,7 @@ export type GameEvent =
   | { type: 'breach'; relay: number }
   | { type: 'spawn'; kind: EnemyKind; pos: Vec }
   | { type: 'coreSpawn'; pos: Vec }
-  | { type: 'core'; pos: Vec }
+  | { type: 'core'; pos: Vec; angle: number }
   | { type: 'act'; act: Act }
   | { type: 'heartbeat'; intensity: number }
   | { type: 'end'; survived: boolean };
@@ -270,6 +285,8 @@ export interface GameState {
   /** Tactical events and peak multiplier accumulated since the last telemetry sample. */
   telemetryPending: TelemetryEvent[];
   telemetryPeakMult: number;
+  /** Best tactical events and the current streak, observed during live ticks. */
+  clutch: ClutchPeaks;
   /** 10 Hz flight trace: sample k is the drone at t = k / 10. */
   pose: PoseSample[];
   /** The strongest action since the last pose sample. */

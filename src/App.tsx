@@ -76,6 +76,9 @@ import {
   TICK_BAND,
   TICK_KINDS,
   eventTotals,
+  highlightLabel,
+  highlightReadout,
+  highlightTime,
   readoutAt,
   sampleAt,
   scorePace,
@@ -109,7 +112,7 @@ import {
   type MatchCardModel,
 } from './game/matchCard';
 import { Renderer, paletteFor } from './game/renderer';
-import type { GameEvent, GameState, InputFrame, MatchResult, TelemetryEvent, TelemetrySample, Vec } from './game/types';
+import type { ClutchHighlight, GameEvent, GameState, InputFrame, MatchResult, TelemetryEvent, TelemetrySample, Vec } from './game/types';
 
 type Screen = 'attract' | 'playing' | 'results';
 
@@ -335,34 +338,73 @@ const TICK_LANE: Record<TelemetryEvent, number> = { lockBreak: 0, shieldCrack: 1
  * and your score against the #1 run's (dashed). Hover, touch or focus + arrow keys scrubs the trace
  * one second at a time.
  */
-function Telemetry({ timeline, rival, touch }: { timeline: TelemetrySample[]; rival: Ghost | null; touch: boolean }) {
+function Telemetry({ timeline, highlights, rival, touch }: {
+  timeline: TelemetrySample[];
+  highlights: ClutchHighlight[];
+  rival: Ghost | null;
+  touch: boolean;
+}) {
   const sp = sparkline(timeline, TL_W, TL_H, 60, 3, TICK_BAND);
   const pace = scorePace(timeline, rival?.trace, TL_W, PACE_H, 60, 5);
   const totals = eventTotals(timeline);
   /** Inspected sample index; null shows the legend. */
   const [at, setAt] = useState<number | null>(null);
-  const readout = at === null ? null : readoutAt(timeline, at, rival);
-  const cursorX = readout ? Math.round((readout.cursorT / 60) * TL_W) : 0;
+  const [pinned, setPinned] = useState<ClutchHighlight | null>(null);
+  const [peek, setPeek] = useState<ClutchHighlight | null>(null);
+  const moment = peek ?? pinned;
+  const readout = moment ? highlightReadout(timeline, moment, rival) : at === null ? null : readoutAt(timeline, at, rival);
+  const cursorX = readout ? (readout.cursorT / 60) * TL_W : 0;
+
+  const inspect = (i: number) => {
+    setPinned(null);
+    setPeek(null);
+    setAt(i);
+  };
 
   const scrub = (e: RPointerEvent<HTMLDivElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
-    setAt(sampleAt(timeline, ((e.clientX - box.left) / box.width) * 60));
+    inspect(sampleAt(timeline, ((e.clientX - box.left) / box.width) * 60));
   };
   const onKeyDown = (e: RKeyboardEvent) => {
-    const from = at ?? 0;
+    const from = readout?.index ?? 0;
     const to: Record<string, number> = {
       ArrowLeft: from - (e.shiftKey ? 5 : 1),
       ArrowRight: from + (e.shiftKey ? 5 : 1),
       Home: 0,
       End: timeline.length - 1,
     };
-    if (!(e.key in to)) return;
+    if (!Object.hasOwn(to, e.key)) return;
     e.preventDefault();
-    setAt(Math.max(0, Math.min(timeline.length - 1, to[e.key])));
+    inspect(Math.max(0, Math.min(timeline.length - 1, to[e.key])));
   };
 
   return (
     <div className="card-t">
+      {highlights.length > 0 && (
+        <div className="clutch-strip" role="group" aria-label="Peak Clutch Highlights">
+          <span className="clutch-title">PEAK CLUTCH HIGHLIGHTS</span>
+          {highlights.map((h) => (
+            <button
+              key={h.kind}
+              type="button"
+              aria-controls="match-telemetry"
+              aria-pressed={pinned === h}
+              onPointerEnter={(e) => { if (e.pointerType === 'mouse') setPeek(h); }}
+              onPointerLeave={() => setPeek(null)}
+              onFocus={() => setPeek(h)}
+              onBlur={() => setPeek(null)}
+              onClick={() => {
+                setAt(null);
+                setPeek(null);
+                setPinned(h);
+              }}
+            >
+              <span>{highlightLabel(h)}</span>
+              <span className="clutch-time">{highlightTime(h.t)}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="tl-h">
         <span className="tl-title">60S MATCH TELEMETRY</span>
         <span className={`tl-hint ${readout ? 'off' : ''}`}>{touch ? 'DRAG TO SCRUB' : 'HOVER TO SCRUB'}</span>
@@ -387,6 +429,7 @@ function Telemetry({ timeline, rival, touch }: { timeline: TelemetrySample[]; ri
         )}
       </div>
       <div
+        id="match-telemetry"
         className="tl-scrub"
         role="slider"
         tabIndex={0}
@@ -411,7 +454,7 @@ function Telemetry({ timeline, rival, touch }: { timeline: TelemetrySample[]; ri
           {sp.acts.map((x) => (
             <path key={x} d={`M${Math.round(x) + 0.5} 1V${TL_H - 1}M${Math.round(x) + 0.5} ${PACE_Y + 1}V${SVG_H - 1}`} className="tl-act" />
           ))}
-          {readout && <rect x={Math.min(TL_W - 2, Math.max(1, cursorX))} y="1" width="1" height={SVG_H - 2} className="tl-cursor" />}
+          {readout && <rect x={Math.min(TL_W - 1, Math.max(0, cursorX))} y="1" width="1" height={SVG_H - 2} className="tl-cursor" />}
           {sp.ticks.map((t, i) =>
             TICK_LANE[t.kind] < 0 ? (
               <rect key={i} x={Math.round(t.x)} y="1" width="1" height={TL_H - 2} className={`tl-tick tick-${t.kind}`} />
@@ -838,7 +881,9 @@ export default function App() {
     const date = new Date().toISOString().slice(0, 10);
     const replay = replayCode();
     const { event } = configRef.current;
-    return buildMatchCard(r, { tag: entryRef.current.tag, event, replay, date, link: scanUrl(window.location.href, replay, linkEventFor(event)) });
+    const duel = duelRef.current;
+    const tag = duel ? (duel.stage === 'decided' ? duel.p2Tag : duel.p1Tag) : entryRef.current.tag;
+    return buildMatchCard(r, { tag, event, replay, date, duel, link: scanUrl(window.location.href, replay, linkEventFor(event)) });
   }, []);
 
   const exportCard = useCallback(() => {
@@ -1065,6 +1110,12 @@ export default function App() {
     if (!canvas) return;
     const renderer = new Renderer(canvas);
     renderer.setAccessibility(a11yRef.current);
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const syncMotion = () => renderer.setReducedMotionPreference(!!motion?.matches);
+    syncMotion();
+    motion?.addEventListener?.('change', syncMotion);
+    const silenceHidden = () => { if (document.hidden) audioRef.current.silence(); };
+    document.addEventListener('visibilitychange', silenceHidden);
     rendererRef.current = renderer;
     const ro = new ResizeObserver(() => renderer.resize());
     ro.observe(canvas);
@@ -1200,7 +1251,10 @@ export default function App() {
       if (steps >= 6) acc = 0;
       renderer.consume(events);
       const audio = audioRef.current;
-      if (scr === 'playing') {
+      const game = gameRef.current;
+      const audible = scr === 'playing' && !document.hidden;
+      audio.setTension(audible && game.phase === 'playing' ? game.act : null, game.t);
+      if (audible) {
         for (const ev of events) audio.playEvent(ev);
         let lock = 0;
         for (const e of gameRef.current.enemies) if (e.kind === 'sniper' && e.lockTarget === 'player') lock = Math.max(lock, e.lock);
@@ -1242,6 +1296,9 @@ export default function App() {
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      motion?.removeEventListener?.('change', syncMotion);
+      document.removeEventListener('visibilitychange', silenceHidden);
+      audioRef.current.silence();
       rendererRef.current = null;
     };
   }, [daily, store, goAttract, setMode, setScreen, setDuel, startMatch, saveTag, dial, setGhostOn, showBoard]);
@@ -1253,6 +1310,8 @@ export default function App() {
       lastActivity.current = performance.now();
       audioRef.current.unlock();
       const scr = screenRef.current;
+      if (e.defaultPrevented || (scr === 'results' && (key === ' ' || key === 'Enter') &&
+        e.target instanceof HTMLButtonElement && e.target.closest('.clutch-strip'))) return;
       if (key === ' ' || key === 'Enter' || key.startsWith('Arrow')) e.preventDefault();
       // never let a focused dock button or booth link swallow Space / Enter
       const focused = document.activeElement;
@@ -1292,7 +1351,9 @@ export default function App() {
     };
     const onUp = (e: KeyboardEvent) => {
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      if (key === ' ') e.preventDefault();
+      if (key === ' ' && !(screenRef.current === 'results' && e.target instanceof HTMLButtonElement && e.target.closest('.clutch-strip'))) {
+        e.preventDefault();
+      }
       input.current.keys.delete(key);
     };
     const onBlur = () => {
@@ -1826,7 +1887,7 @@ export default function App() {
                   )}
                 </div>
               </div>
-              <Telemetry timeline={result.timeline} rival={ghostRef.current} touch={touchOn} />
+              <Telemetry timeline={result.timeline} highlights={result.highlights} rival={ghostRef.current} touch={touchOn} />
               <div className="card-f">
                 {/* floats over the report, so a blocked copy never pushes the card past the screen */}
                 {copied && !copied.ok && copied.what !== 'booth' && (
@@ -1932,7 +1993,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v3.1</div>
+        <div className="dev">v3.2.0</div>
       </footer>
     </div>
   );

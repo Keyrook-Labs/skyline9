@@ -36,6 +36,7 @@ import {
 import { mulberry32, nextRandom } from './prng';
 import type {
   Act,
+  ClutchHighlight,
   Enemy,
   EnemyKind,
   GameConfig,
@@ -316,6 +317,7 @@ export function createGame(config: GameConfig, opts: CreateOptions = {}): GameSt
     telemetry: [{ t: 0, minRelay: 100, avgRelay: 100, combo: 0, mult: 1, score: 0, threat: 0, events: [] }],
     telemetryPending: [],
     telemetryPeakMult: 1,
+    clutch: {},
     pose: [poseSample(player, POSE_ACTION.none)],
     posePending: POSE_ACTION.none,
   };
@@ -430,7 +432,10 @@ function registerKill(s: GameState, e: Enemy): number {
   if (s.combo > s.stats.peakCombo) s.stats.peakCombo = s.combo;
   if (s.multiplier > s.telemetryPeakMult) s.telemetryPeakMult = s.multiplier;
   s.events.push({ type: 'kill', pos: { ...e.pos }, kind: e.kind, points, combo: s.combo, multiplier: s.multiplier });
-  if (s.multiplier > prevMult) s.events.push({ type: 'comboTier', multiplier: s.multiplier });
+  if (s.multiplier > prevMult) {
+    s.events.push({ type: 'comboTier', multiplier: s.multiplier, pos: { ...e.pos }, angle: s.player.aim });
+    if (s.multiplier >= 3) recordOverdrive(s);
+  }
   return points;
 }
 
@@ -594,7 +599,8 @@ function fireFlash(s: GameState): void {
       if (e.shield) {
         e.shield = false;
         s.stats.breachersCracked += 1;
-        s.events.push({ type: 'crack', pos: { ...e.pos } });
+        s.events.push({ type: 'crack', pos: { ...e.pos }, angle: p.aim });
+        recordCrack(s);
       }
       e.exposed = TUNING.exposeDuration;
     }
@@ -609,6 +615,8 @@ function fireFlash(s: GameState): void {
 }
 
 // ------------------------------------------------------------------ enemies
+
+const LOCK_START = 0.0001;
 
 function inSmoke(s: GameState, p: Vec): boolean {
   for (const sm of s.smokes) if (dist(p, sm.pos) < sm.r) return true;
@@ -650,6 +658,10 @@ function checkLockOcclusion(s: GameState, e: Enemy): boolean {
   const tp = lockTargetPos(s, e);
   if (!tp) return false;
   if (smokeOccludes(e.pos, tp, s.smokes)) {
+    const ms = Math.round(Math.max(0, e.lock - LOCK_START) * TUNING.sniperLockTime * 1000);
+    if (!s.clutch.lockBreak || ms < s.clutch.lockBreak.ms) {
+      s.clutch.lockBreak = { kind: 'lockBreak', t: clutchTime(s), ms };
+    }
     e.lock = 0;
     e.lockTarget = null;
     e.confused = TUNING.sniperConfuse;
@@ -699,7 +711,7 @@ function updateSniper(s: GameState, e: Enemy, dt: number): void {
       e.sniperCd = 0.3;
       return;
     }
-    e.lock = 0.0001;
+    e.lock = LOCK_START;
     s.events.push({ type: 'lockStart', pos: { ...e.pos } });
   }
   const tp = lockTargetPos(s, e);
@@ -873,7 +885,8 @@ export function step(s: GameState, input: InputFrame): void {
       p.flashCd = 0;
       p.overdrive = TUNING.coreOverdrive;
       s.stats.coresGrabbed += 1;
-      s.events.push({ type: 'core', pos: { ...c.pos } });
+      s.events.push({ type: 'core', pos: { ...c.pos }, angle: p.aim });
+      recordOverdrive(s);
       return false;
     }
     return c.ttl > 0;
@@ -892,6 +905,36 @@ export function step(s: GameState, input: InputFrame): void {
 }
 
 // --------------------------------------------------------------- telemetry
+
+/** Keep fixed-step precision without accumulated float noise at whole seconds. */
+const clutchTime = (s: GameState): number => Math.round(Math.min(s.t, s.config.duration) * 1e9) / 1e9;
+
+function recordOverdrive(s: GameState): void {
+  if (!s.clutch.overdrive || s.combo > s.clutch.overdrive.combo) {
+    s.clutch.overdrive = { kind: 'overdrive', t: clutchTime(s), combo: s.combo };
+  }
+}
+
+function recordCrack(s: GameState): void {
+  const t = clutchTime(s);
+  const prev = s.clutch.lastCrack;
+  const count = prev && t - prev.t <= 3 + 1e-9 ? prev.count + 1 : 1;
+  const crack = { kind: 'shieldCrack', t, count } as const;
+  s.clutch.lastCrack = crack;
+  if (!s.clutch.shieldCrack || count > s.clutch.shieldCrack.count) s.clutch.shieldCrack = crack;
+}
+
+/** A streak takes priority over a clean finish, then a single crack fills an open slot. */
+function peakHighlights(s: GameState, perfectHold: boolean): ClutchHighlight[] {
+  const { overdrive, lockBreak, shieldCrack } = s.clutch;
+  const peaks: ClutchHighlight[] = [];
+  if (overdrive) peaks.push(overdrive);
+  if (lockBreak) peaks.push(lockBreak);
+  if (shieldCrack && shieldCrack.count > 1) peaks.push(shieldCrack);
+  if (perfectHold) peaks.push({ kind: 'zeroBreach', t: clutchTime(s) });
+  if (shieldCrack?.count === 1) peaks.push(shieldCrack);
+  return peaks.slice(0, 3);
+}
 
 /** Engine events that become tick marks on the Match Telemetry sparkline. */
 const TELEMETRY_EVENTS: Partial<Record<GameEvent['type'], TelemetryEvent>> = {
@@ -983,6 +1026,7 @@ function finish(s: GameState, survived: boolean): void {
     seedLabel: s.config.seedLabel,
     mode: s.config.mode,
     timeline: s.telemetry.map((x) => ({ ...x, events: [...x.events] })),
+    highlights: peakHighlights(s, perfectHold),
   };
   s.result = result;
   s.events.push({ type: 'end', survived });

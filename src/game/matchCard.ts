@@ -5,6 +5,7 @@
  * boxes) and `paintMatchCard` (2D context drawing).
  */
 import { ACT_NAMES, MODE_NAMES, actAt, comboMultiplier, formatPoints } from './engine';
+import { duelVerdict, type DuelState, type DuelWinner } from './duel';
 import { fitQr, qrRuns, type QrCode } from './qr';
 import { DISPLAY, MONO, PALETTE, type Palette } from './renderer';
 import type { Act, MatchResult, Rank, TelemetrySample } from './types';
@@ -93,6 +94,7 @@ export interface CardOptions {
   date: string;
   /** Challenge URL the QR tile carries. */
   link: string;
+  duel?: DuelState | null;
 }
 
 export interface CardHeroStat {
@@ -100,7 +102,8 @@ export interface CardHeroStat {
   detail: string;
 }
 
-export interface MatchCardModel extends CardOptions {
+export interface MatchCardModel extends Omit<CardOptions, 'duel'> {
+  duel: { winner: DuelWinner; margin: number; stamp: string } | null;
   /** Seed label of the run: challenge code, Daily Seed or Open Play label. */
   seed: string;
   mode: string;
@@ -119,9 +122,21 @@ export interface MatchCardModel extends CardOptions {
 
 export function buildMatchCard(r: MatchResult, o: CardOptions): MatchCardModel {
   const st = r.stats;
+  const { duel, ...options } = o;
+  const verdict = duel?.stage === 'decided' ? duelVerdict(duel) : null;
+  let duelStamp: MatchCardModel['duel'] = null;
+  if (duel && verdict) {
+    const { winner, margin } = verdict;
+    const sides = winner === 'p2' ? [`P2 ${duel.p2Tag}`, `P1 ${duel.p1Tag}`] : [`P1 ${duel.p1Tag}`, `P2 ${duel.p2Tag}`];
+    const stamp = winner === 'tie'
+      ? `2P BOOTH DUEL TIE · ${sides.join(' / ')} · ${verdict.detail}`
+      : `2P BOOTH DUEL WINNER · ${sides[0]} · +${formatPoints(margin)} OVER ${sides[1]} · SAME SEED`;
+    duelStamp = { winner, margin, stamp };
+  }
   return {
-    ...o,
+    ...options,
     tag: o.tag || '---',
+    duel: duelStamp,
     seed: r.seedLabel,
     mode: MODE_NAMES[r.mode],
     score: formatScore(r.score),
@@ -186,6 +201,7 @@ export interface MatchCardLayout {
   pilot: Box;
   actBar: Box[];
   plates: Box[];
+  duel: (Box & { color: string }) | null;
   /** White QR tile, quiet zone included, with `px`-sized modules; null when the link is too long to scan. */
   qr: (Box & { px: number; code: QrCode }) | null;
   spark: Box;
@@ -286,11 +302,17 @@ export function layoutMatchCard(m: MatchCardModel, measure: Measure, palette: Pa
     text(`${key}.value`, stat.value, p.x + 18, p.y + 71, { size: 46, maxW: p.w - 32 });
     text(`${key}.detail`, stat.detail, p.x + 18, p.y + 93, { size: 11, weight: 500, color: DIM, maxW: p.w - 30 });
   });
-
   // challenge QR, bottom right; the sparkline and footer make room for it
   const fit = fitQr(m.link, CARD_QR);
   const qr = fit && { x: R - CARD_QR, y: CARD_SAFE.y + CARD_SAFE.h - CARD_QR, w: CARD_QR, h: CARD_QR, px: fit.px, code: fit.code };
   const right = qr ? qr.x - 20 : R;
+  const duel = m.duel && {
+    x: X, y: 474, w: right - X, h: 18,
+    color: palette[m.duel.winner === 'p1' ? 'blue' : m.duel.winner === 'p2' ? 'mint' : 'amber'],
+  };
+  if (duel && m.duel) {
+    text('duelVerdict', m.duel.stamp, duel.x + 12, 487, { size: 13, color: duel.color, maxW: duel.w - 24, tracking: 0.6 });
+  }
 
   // 60-second score / threat sparkline
   const spark: Box = { x: L, y: 512, w: right - L, h: 84 };
@@ -349,6 +371,7 @@ export function layoutMatchCard(m: MatchCardModel, measure: Measure, palette: Pa
     pilot,
     actBar,
     plates,
+    duel,
     qr,
     spark,
     plot,
@@ -541,6 +564,12 @@ export function paintMatchCard(g: CanvasRenderingContext2D, m: MatchCardModel, L
   });
   const tones = [C.blue, C.mint, C.amber];
   L.plates.forEach((p, i) => plate(g, p, tones[i]));
+  if (L.duel) {
+    g.fillStyle = fade(L.duel.color, 0.13);
+    g.fillRect(L.duel.x, L.duel.y, L.duel.w, L.duel.h);
+    g.fillStyle = L.duel.color;
+    g.fillRect(L.duel.x, L.duel.y, 2, L.duel.h);
+  }
   paintSpark(g, L, C);
   if (L.qr) paintQr(g, L.qr, C);
   for (const s of L.swatches) {

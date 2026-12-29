@@ -1,18 +1,20 @@
 # SKYLINE 9 // RELAY OVERRIDE: 30-second judge fast path
 
+**v3.2.0 · Wave 14 · Category 3 Event Mini Game**
+
 **Play now:** <https://keyrook-labs.github.io/skyline9/> (no login, no install, 60-second runs)
 
-**Offline copy:** `python3 -m http.server 8080 -d docs`, then use `http://localhost:8080/` in place of the address above. Serve it over HTTP: opening `docs/index.html` from disk shows a blank page.
+**Local v3.2.0 build:** Run `python3 -m http.server 8080 -d docs`, then use `http://localhost:8080/` with the query strings below. The Pages bundle loads over HTTP.
 
 | # | Open | Do | What you see |
 | --- | --- | --- | --- |
 | 1 | [`?seed=C9-GDC27&event=GDC+2027`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027) | Press any key. `WASD` moves, click fires, `Space` smokes, `E` flashes. | A 60-second relay defence, then a Match Report with rank, telemetry and a challenge QR. |
 | 2 | Same tab | Type `C9X`, `Enter`, then `R`. | **The `#1 C9X` ghost drone** flies your first run beside you, with a live `+ / −  vs #1` split. `H` hides and shows it. (If another run already leads this seed, you race that one.) |
 | 3 | [`?screen=spectator&demo=duel`](https://keyrook-labs.github.io/skyline9/?screen=spectator&demo=duel) | Nothing. | **2-Player Booth Duel on the Overhead Crowd Wall:** `C9B` racing `C9A`'s real 10 Hz ghost live on the exact same seed, with Duel scoreboard pill, live split bar, play-by-play, Top 5, and QR. |
-| 4 | [`?preview=duel`](https://keyrook-labs.github.io/skyline9/?preview=duel) | Nothing. | **2P Duel Verdict Match Report:** head-to-head P1 vs P2 final score, winning margin banner, and 60-second telemetry pace comparison. |
+| 4 | [`?preview=duel`](https://keyrook-labs.github.io/skyline9/?preview=duel) | Hover or click a **Peak Clutch Highlight**, then click **Download Card (.PNG)**. | The telemetry cursor moves to the highlight's match timestamp. The souvenir PNG carries the duel verdict, same-seed margin, and challenge QR. |
 | 5 | [`?screen=ops`](https://keyrook-labs.github.io/skyline9/?screen=ops) | Click **START 2P BOOTH DUEL** or push a new seed. | **Booth Staff Ops:** remote 2P Duel launch, event/seed control, Top-5 CSV export, two-click ladder reset, and launch/copy links. |
 | 6 | [`?touch=1`](https://keyrook-labs.github.io/skyline9/?touch=1) | Or scan a Match Report's QR with a phone. | The dual-thumb deck: movement stick, **FIRE**, **SMOKE**, **FLASH**. |
-| 7 | Any game or wall tab | Press `C`. | Okabe-Ito colorblind palette. In the game, hostiles also become shape-coded and motion is reduced. |
+| 7 | Live game | Crack a shield with Arc Flash or trigger Overdrive. Toggle **A11Y** with `C` and sound with `M`. | A short impact hold and directional kick with motion enabled. The Act III heartbeat follows the SFX toggle. |
 
 ## See the wall follow you live (one minute)
 

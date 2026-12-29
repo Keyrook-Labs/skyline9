@@ -196,6 +196,10 @@ const GOLD = '#FFC94A';
 /** Cold arc-blue used for Arc Flash refraction. */
 const ARC = '#7FDBFF';
 
+/** Hold the first painted impact frame for 25 ms, then ease the kick back. */
+const IMPACT_HOLD = 0.025;
+const IMPACT_RECOVERY = 0.085;
+
 /** Stable 0..1 hash so static textures (brushing, scorch marks) are identical on every rebuild. */
 const hash = (n: number): number => {
   const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
@@ -222,10 +226,12 @@ export class Renderer {
   /** Seconds each ability has been ready, for the reticle arcs' fade to rest. */
   private readyAge = { smoke: 0, flash: 0 };
   private shake = 0;
+  private impact: { pos: Vec; angle: number; color: string; kick: number; age: number | null } | null = null;
   private whiteout = 0;
   private beatPulse = 0;
   private clock = 0;
   private a11y = false;
+  private osReducedMotion = false;
   private palette: Palette = PALETTE;
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -246,6 +252,7 @@ export class Renderer {
     this.dpr = dpr;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
+    this.impact = null;
     const fit = fitArena(w, h);
     this.k = fit.k;
     this.ox = fit.ox;
@@ -262,6 +269,18 @@ export class Renderer {
     this.resize(true); // the cached floor and wall layers carry palette colours
   }
 
+  setReducedMotionPreference(on: boolean): void {
+    this.osReducedMotion = on;
+    if (on) {
+      this.impact = null;
+      this.whiteout = 0;
+    }
+  }
+
+  private get reducedMotion(): boolean {
+    return this.a11y || this.osReducedMotion;
+  }
+
   /** Overdrive bolt and flash colours follow the palette too. */
   private get gold(): string {
     return this.a11y ? this.palette.amber : GOLD;
@@ -273,12 +292,12 @@ export class Renderer {
 
   /** A blink: held steady (on) in reduced motion, so the cue stays without strobing. */
   private blink(hz: number): boolean {
-    return this.a11y || Math.floor(this.clock * hz) % 2 === 0;
+    return this.reducedMotion || Math.floor(this.clock * hz) % 2 === 0;
   }
 
   /** Cosmetic oscillation; 0 in reduced motion. */
   private wave(phase: number): number {
-    return this.a11y ? 0 : Math.sin(phase);
+    return this.reducedMotion ? 0 : Math.sin(phase);
   }
 
   /** Convert client (mouse) coordinates to world coordinates. */
@@ -293,6 +312,8 @@ export class Renderer {
     this.callouts = [];
     this.readyAge = { smoke: 0, flash: 0 };
     this.shake = 0;
+    this.impact = null;
+    this.whiteout = 0;
     this.relayHeat = [0, 0, 0];
   }
 
@@ -408,19 +429,23 @@ export class Renderer {
           this.text(ev.pos.x, ev.pos.y - 30, `MULTI ×${ev.count}`, C.chalk, 13, 0.9);
           break;
         case 'comboTier':
-          if (ev.multiplier >= 3) this.showBanner(`×${ev.multiplier} OVERDRIVE`, 'PIERCING RAILSHOT ONLINE', C.amber, 1.1);
+          if (ev.multiplier >= 3) {
+            this.showBanner(`×${ev.multiplier} OVERDRIVE`, 'PIERCING RAILSHOT ONLINE', C.amber, 1.1);
+            this.queueImpact(ev.pos, ev.angle, this.gold, 2.5);
+          }
           break;
         case 'smoke':
           this.ring(ev.pos.x, ev.pos.y, ev.r, C.chalk, 0.35);
           break;
         case 'flash':
-          this.shake = Math.max(this.shake, 2);
+          if (!this.reducedMotion) this.shake = Math.max(this.shake, 2);
           this.ring(ev.pos.x, ev.pos.y, 34, this.arcBlue, 0.3);
           break;
         case 'stun':
           this.ring(ev.pos.x, ev.pos.y, 22, C.blue, 0.3);
           break;
         case 'crack':
+          this.queueImpact(ev.pos, ev.angle, this.arcBlue, 3);
           this.spark(ev.pos.x, ev.pos.y, 0, Math.PI * 2, 12, C.amber, 260);
           this.callout(ev.pos.x, ev.pos.y - 30, 'SHIELD CRACKED ×2', C.amber);
           break;
@@ -463,6 +488,7 @@ export class Renderer {
           this.ring(ev.pos.x, ev.pos.y, 40, C.amber, 0.6);
           break;
         case 'core':
+          this.queueImpact(ev.pos, ev.angle, this.gold, 2.5);
           this.ring(ev.pos.x, ev.pos.y, 60, C.amber, 0.5);
           this.text(ev.pos.x, ev.pos.y + 34, `+${TUNING.coreBonus}`, C.amber, 11, 0.7);
           this.callout(ev.pos.x, ev.pos.y - 32, 'OVERDRIVE // CD RESET', C.amber);
@@ -808,6 +834,11 @@ export class Renderer {
 
   // ------------------------------------------------------------------- draw
 
+  private queueImpact(pos: Vec, angle: number, color: string, kick: number): void {
+    if (this.reducedMotion || this.impact) return;
+    this.impact = { pos, angle, color, kick, age: null };
+  }
+
   draw(s: GameState, view: ViewOptions): void {
     const C = this.palette;
     const g = this.ctx;
@@ -818,12 +849,24 @@ export class Renderer {
     this.whiteout = Math.max(0, this.whiteout - dt);
     this.beatPulse = Math.max(0, this.beatPulse - dt * 3);
 
+    if (view.attract || s.phase !== 'playing' || this.reducedMotion) this.impact = null;
+    const firstImpactFrame = this.impact?.age === null;
+    if (this.impact) {
+      const age = this.impact.age === null ? 0 : this.impact.age + view.frameDt;
+      this.impact.age = age;
+      if (age >= IMPACT_RECOVERY) this.impact = null;
+      else if (!firstImpactFrame && age < IMPACT_HOLD) return;
+    }
+
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.fillStyle = C.carbon;
     g.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    const amp = shakeAmplitude(this.shake, this.a11y);
-    const sx = (Math.random() - 0.5) * amp * 2;
-    const sy = (Math.random() - 0.5) * amp * 2;
+    const amp = shakeAmplitude(this.shake, this.reducedMotion);
+    const impact = this.impact;
+    const recovery = Math.max(0, ((impact?.age ?? 0) - IMPACT_HOLD) / (IMPACT_RECOVERY - IMPACT_HOLD));
+    const kick = (impact?.kick ?? 0) * (1 - recovery) ** 2;
+    const sx = (Math.random() - 0.5) * amp * 2 - Math.cos(impact?.angle ?? 0) * kick;
+    const sy = (Math.random() - 0.5) * amp * 2 - Math.sin(impact?.angle ?? 0) * kick;
     const k = this.k * this.dpr;
     g.setTransform(k, 0, 0, k, (this.ox + sx) * this.dpr, (this.oy + sy) * this.dpr);
     if (this.staticLayer) g.drawImage(this.staticLayer, 0, 0, WORLD.w, WORLD.h);
@@ -843,11 +886,23 @@ export class Renderer {
     this.drawPlayer(s);
     this.drawTraces(s);
     this.drawPulses(s);
+    if (impact && firstImpactFrame) this.drawImpact(impact);
     this.drawParticles(dt);
     this.drawCallouts(dt);
     this.drawMinimap(s, ghost);
     this.drawOverlays(s, view, dt);
     this.drawReticle(s, view, dt);
+  }
+
+  private drawImpact({ pos, color }: NonNullable<Renderer['impact']>): void {
+    const g = this.ctx;
+    g.beginPath();
+    g.arc(pos.x, pos.y, 27, 0, Math.PI * 2);
+    g.fillStyle = rgba(color, 0.12);
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = rgba(color, 0.8);
+    g.stroke();
   }
 
   private ghostFrame(s: GameState, view: ViewOptions): GhostFrame | null {
@@ -2027,7 +2082,7 @@ export class Renderer {
       g.fillStyle = grad;
       g.fillRect(0, 0, WORLD.w, WORLD.h);
     }
-    if (this.whiteout > 0 && !this.a11y) {
+    if (this.whiteout > 0 && !this.reducedMotion) {
       g.fillStyle = rgba(C.chalk, this.whiteout * 0.5);
       g.fillRect(0, 0, WORLD.w, WORLD.h);
     }

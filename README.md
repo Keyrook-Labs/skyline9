@@ -4,6 +4,8 @@
 
 **Judging?** [`JUDGE.md`](JUDGE.md) is the 30-second path. [`AI_SHOWCASE.md`](AI_SHOWCASE.md) is the AI workflow story.
 
+**Version 3.2.0 · Wave 14**
+
 A 60-second top-down tactical reflex arcade game built for a **Cloud9 fan booth** at GDC or an esports LAN. Entry for the Cloud9 x JetBrains *Sky's The Limit* Hackathon 2026, Category 3 (Event Mini Game).
 
 You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`, `BRAVO`) for 60.0 seconds against five hostile archetypes. A run takes about a minute, the controls can be learned from the screen in seconds, and the crowd behind the player can read every threat from across the booth.
@@ -11,6 +13,13 @@ You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`
 **Race the champion's ghost.** Take the #1 spot and your drone keeps flying: the **Live Visual Ghost Drone Replay** shows the next player on the same event and seed a translucent holographic drone in the arena, flying the path you flew, while the top bar tracks who is ahead. The **Cabinet-to-Phone QR handoff** then puts the same waves on their phone.
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
+
+## New in v3.2.0 · Arcade Game Feel and Peak Clutch Highlights
+
+- Arc Flash shield cracks and Overdrive activations get a 25 ms visual hold, a local impact pulse, and a small directional camera kick. The fixed-step match keeps running through the effect. System Reduce Motion and the cabinet's **A11Y** toggle both disable it.
+- The live synth starts with a clean pulse in Act I, lifts in Act II, and drops to a double heartbeat bass pulse for Act III. **SFX OFF** mutes the layer and every other game sound.
+- The Match Report surfaces up to three **Peak Clutch Highlights** from the run. Hover or focus to inspect the exact match time. Click or tap to pin the telemetry cursor there.
+- **Download Card (.PNG)** stamps the completed 2P Duel's winner or tie, the score margin, and **SAME SEED** onto the 1200×675 Booth Souvenir Card beside the challenge QR. On the local build, open `/?preview=duel` for the report.
 
 ## New in v3.1: 2-Player Pass-and-Play Booth Duel
 
@@ -83,7 +92,7 @@ A fan who scans **SCAN CHALLENGE** now gets a game they can play at once, on the
 npm install
 npm run dev          # http://localhost:5173
 npm run typecheck    # tsc --strict, no emit
-npm test             # Vitest: 247 headless engine / seed / audio / gamepad / touch / telemetry / reticle HUD / ladder / ghost drone + split + pace / QR / accessibility / match card / booth / autopilot / booth broadcast / 2P duel / license / CSS tests
+npm test             # Vitest: engine, presentation, telemetry, PNG card, offline broadcast and duel
 npm run build        # typecheck + production bundle in dist/
 npm run build:pages  # static GitHub Pages bundle in docs/ (+ docs/.nojekyll)
 ```
@@ -287,6 +296,8 @@ Under the stats sits the **60-second Match Telemetry** sparkline. The engine rec
 **Ghost pace.** A second lane under the sparkline plots your score (solid) against the #1 run's (dashed) on one shared scale. A strip along its base is emerald for the seconds you were ahead and amber for the seconds you were behind. The #1 is the ghost you raced, fixed at drop-in. Without one (the first run on a seed, or Open Play) the lane shows your score alone.
 
 **Replay inspector.** Hover or drag across either lane and a hairline cursor reads out that second in the telemetry header, for example `T+27s · RELAYS 84% · COMBO ×18 · SMOKE LOCK BREAK`, or with a ghost `T+45s · +1,420 vs #1 NOV · RELAYS 25% · COMBO ×8` (relay integrity is the mean of the three relays). With the timeline focused, `←` / `→` step one second (`Shift` for five) and `Home` / `End` jump to the ends. After an early overrun, everything past the breach reads the closing sample.
+
+**Peak Clutch Highlights.** The strip picks one highlight per category, up to three. The highest combo at an Overdrive activation and the fastest Smoke Veil lock break lead the strip. A Shield Crack Streak counts consecutive cracks up to three seconds apart and points to its last crack. A zero-breach finish or a single shield crack can fill an open slot. Equal peaks go to the first occurrence. Highlights use fixed-tick event times and the surrounding one-second telemetry sample for the tactical readout.
 
 ### Match result card
 

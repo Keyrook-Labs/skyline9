@@ -55,6 +55,7 @@ import {
   spawnEnemy,
   step,
 } from './engine';
+import { createDuel, finishP1, finishP2, renameP1, renameP2, startP2 } from './duel';
 import {
   PAD_AIM_REACH,
   PAD_BUTTON,
@@ -128,7 +129,7 @@ import {
   type Measure,
 } from './matchCard';
 import { QR_QUIET, encodeQr, fitQr, reedSolomon } from './qr';
-import { TICK_BAND, eventTotals, readoutAt, sampleAt, scorePace, sparkline, tickLaneY, toPath } from './telemetry';
+import { TICK_BAND, eventTotals, highlightReadout, readoutAt, sampleAt, scorePace, sparkline, tickLaneY, toPath } from './telemetry';
 import {
   DRAG_PX,
   HOLD_MS,
@@ -761,6 +762,83 @@ describe('match report telemetry inspector', () => {
   });
 });
 
+describe('Peak Clutch Highlights', () => {
+  it('replays the same ranked moments at their exact match times and links each to its telemetry sample', () => {
+    const match = simulate(cfg(9001), botInput).result!;
+    const replay = simulate(cfg(9001), botInput).result!;
+    expect(replay).toEqual(match);
+    expect(match.highlights).toHaveLength(3);
+    expect(new Set(match.highlights.map((h) => h.kind)).size).toBe(3);
+    for (const highlight of match.highlights) {
+      const readout = highlightReadout(match.timeline, highlight)!;
+      expect(readout.cursorT).toBe(highlight.t);
+      expect(readout.t).toBe(highlight.t);
+      expect(readout.index).toBe(sampleAt(match.timeline, highlight.t));
+      expect(readout.text).toContain(`T+${highlight.t.toFixed(2)}s`);
+      expect(highlight.t).toBeGreaterThan(0);
+      expect(highlight.t).toBeLessThanOrEqual(match.timeSurvived + 1e-8);
+    }
+    expect(match.highlights.some((h) => h.t % 1 !== 0)).toBe(true);
+  });
+
+  it('picks the highest-combo activation, fastest lock and longest timed crack streak, breaking ties by first occurrence', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 500 };
+    const core = (combo: number) => {
+      s.combo = combo;
+      s.comboTimer = 10;
+      s.cores.push({ pos: { ...s.player.pos }, ttl: 1 });
+      step(s, idleInput());
+      return s.t;
+    };
+    core(2);
+    const bestCore = core(10);
+    core(10);
+    const breakLock = (windup: number) => {
+      s.smokes = [];
+      s.enemies = [];
+      const perch = { x: 640, y: 660 };
+      const sn = spawnEnemy(s, 'sniper', perch, { perch, sniperCd: 0 });
+      run(s, windup);
+      s.player.smokeCd = 0;
+      step(s, aimAt(s, { x: 640, y: 580 }, { smoke: true }));
+      expect(sn.lockTarget).toBeNull();
+      return s.t;
+    };
+    breakLock(24);
+    const quickest = breakLock(6);
+    breakLock(6);
+    const crack = (count: number) => {
+      s.enemies = [];
+      for (let i = 0; i < count; i++) spawnEnemy(s, 'breacher', { x: 640 + i * 20, y: 640 });
+      s.player.flashCd = 0;
+      step(s, aimAt(s, { x: 640, y: 640 }, { flash: true }));
+      s.enemies = [];
+      return s.t;
+    };
+    crack(1);
+    run(s, 30);
+    const streak = crack(2);
+    run(s, 181);
+    crack(2); // the gap starts a fresh streak
+    run(s, 3600);
+    expect(s.result!.highlights).toEqual([
+      { kind: 'overdrive', t: expect.closeTo(bestCore, 8), combo: 10 },
+      { kind: 'lockBreak', t: expect.closeTo(quickest, 8), ms: 100 },
+      { kind: 'shieldCrack', t: expect.closeTo(streak, 8), count: 3 },
+    ]);
+  });
+
+  it('puts a clean finish at the buzzer and omits it after an early overrun', () => {
+    const clean = quiet();
+    run(clean, 3600);
+    expect(clean.result!.highlights).toEqual([{ kind: 'zeroBreach', t: 60 }]);
+    const lost = simulate(cfg(5), () => idleInput()).result!;
+    expect(lost.timeSurvived).toBeLessThan(60);
+    expect(lost.highlights).toEqual([]);
+  });
+});
+
 // ------------------------------------------------------------ event ladder
 
 describe('local event ladder (event + seed)', () => {
@@ -872,6 +950,7 @@ const worstCase = (): MatchResult => ({
     playerHits: 0,
     multiKills: 40,
   },
+  highlights: [],
   seedLabel: 'D1231-FFFF',
   mode: 'daily',
   // worst case for the sparkline: ×4 every second and all four tick kinds in every second
@@ -1013,6 +1092,49 @@ describe('match card 1200×675 layout', () => {
       for (const p of L.line) expect(inside({ ...p, w: 0, h: 0 }, L.plot)).toBe(true);
       for (const bar of L.bars) expect(inside(bar, L.plot)).toBe(true);
       for (const x of [...L.parries, ...L.breaches, ...L.dividers]) expect(x >= L.plot.x && x <= L.plot.x + L.plot.w).toBe(true);
+    }
+  });
+
+  it.each([
+    [10000, 22450, 'p2', 12450, '2P BOOTH DUEL WINNER · P2 WWW · +12,450 OVER P1 XXX · SAME SEED'],
+    [999999, 0, 'p1', 999999, '2P BOOTH DUEL WINNER · P1 XXX · +999,999 OVER P2 WWW · SAME SEED'],
+    [999999, 999999, 'tie', 0, '2P BOOTH DUEL TIE · P1 XXX / P2 WWW · 999,999 EACH · SAME SEED'],
+  ])('paints the decided duel (%s vs %s) inside the safe frame beside the original QR', (p1, p2, winner, margin, stamp) => {
+    const cfg = makeConfig({ seed: 7, mode: 'challenge' });
+    const state = createGame(cfg);
+    const replay = 'W'.repeat(SEED_CODE_MAX);
+    const event = 'W'.repeat(EVENT_LABEL_MAX);
+    const r = { ...worstCase(), seedLabel: replay, mode: 'challenge' as const };
+    const options = { tag: 'WWW', event, replay, date: '2027-03-18', link: scanUrl(PUBLIC_PLAY_URL, replay, event) };
+    const p1State = { ...state, result: { ...r, score: p1 } };
+    const p2State = { ...state, result: { ...r, score: p2 } };
+    const initial = createDuel({ mode: 'challenge', seed: cfg.seed, seedLabel: replay });
+    const handoff = renameP1(finishP1(initial, p1State), 'XXX');
+    const p2Live = startP2(handoff);
+    const solo = layoutMatchCard(buildMatchCard(r, options), measure);
+    for (const duel of [initial, handoff, p2Live]) {
+      const model = buildMatchCard(r, { ...options, duel });
+      expect(model.duel).toBeNull();
+      expect(layoutMatchCard(model, measure)).toEqual(solo);
+    }
+    const duel = renameP2(finishP2(p2Live, p2State), 'WWW');
+    const model = buildMatchCard(p2State.result, { ...options, duel });
+    expect(model.duel).toEqual({ winner, margin, stamp });
+    for (const palette of [PALETTE, CB_PALETTE]) {
+      const layout = layoutMatchCard(model, measure, palette);
+      const verdict = layout.texts.find((t) => t.id === 'duelVerdict')!;
+      expect(verdict.text).toBe(stamp);
+      expect(verdict.size).toBeGreaterThanOrEqual(12);
+      expect(inside(verdict.box, layout.duel!)).toBe(true);
+      expect(inside(layout.duel!, CARD_SAFE)).toBe(true);
+      expect(layout.texts.every((t) => t === verdict || !overlaps(t.box, layout.duel!))).toBe(true);
+      expect(layout.qr).toEqual(solo.qr);
+      expect(layout.qr).not.toBeNull();
+      expect(overlaps(layout.duel!, layout.qr!)).toBe(false);
+      const calls: Parameters<typeof fakeCanvas>[0] = [];
+      paintMatchCard(fakeCanvas(calls).getContext() as unknown as CanvasRenderingContext2D, model, layout, palette);
+      expect(calls.some((c) => c.op === 'fillText' && c.args[0] === stamp)).toBe(true);
+      expect(calls.some((c) => c.op === 'fillRect' && c.fill === '#ffffff' && c.args[0] === layout.qr!.x)).toBe(true);
     }
   });
 
@@ -1428,8 +1550,9 @@ describe('35ms multi-kill hit-stop', () => {
 /** Minimal WebAudio stand-in that records the start pitch of every synth tone. */
 function fakeAudio() {
   const tones: number[] = [];
+  const gains: Array<{ set: number[]; ramps: number[]; cancelled: number[] }> = [];
   const noop = () => undefined;
-  const param = () => ({ value: 0, setValueAtTime: noop, exponentialRampToValueAtTime: noop, setTargetAtTime: noop });
+  const param = () => ({ value: 0, cancelScheduledValues: noop, setValueAtTime: noop, exponentialRampToValueAtTime: noop, setTargetAtTime: noop });
   const node = <T extends object>(extra: T) => ({ connect: <N>(to: N) => to, start: noop, stop: noop, ...extra });
   class Context {
     state = 'running';
@@ -1438,30 +1561,39 @@ function fakeAudio() {
     destination = {};
     resume = () => Promise.resolve();
     createDynamicsCompressor = () => node({ threshold: param(), ratio: param() });
-    createGain = () => node({ gain: param() });
+    createGain = () => {
+      const log = { set: [] as number[], ramps: [] as number[], cancelled: [] as number[] };
+      gains.push(log);
+      return node({ gain: {
+        ...param(),
+        setValueAtTime: (value: number) => void log.set.push(value),
+        exponentialRampToValueAtTime: (value: number) => void log.ramps.push(value),
+        cancelScheduledValues: (time: number) => void log.cancelled.push(time),
+      } });
+    };
     createBiquadFilter = () => node({ type: '', frequency: param(), Q: param() });
     createBuffer = (_channels: number, length: number) => ({ getChannelData: () => new Float32Array(length) });
     createBufferSource = () => node({ buffer: null });
     createOscillator = () => node({ type: '', frequency: { ...param(), setValueAtTime: (hz: number) => void tones.push(hz) } });
   }
-  return { tones, Context };
+  return { tones, gains, Context };
 }
 
 const AT: Vec = { x: 0, y: 0 };
 const EVERY_SOUND: GameEvent[] = [
   { type: 'shot', a: AT, b: AT, pierce: true },
   { type: 'kill', pos: AT, kind: 'rusher', points: 100, combo: 7, multiplier: 2 },
-  { type: 'comboTier', multiplier: 4 },
+  { type: 'comboTier', multiplier: 4, pos: AT, angle: 0 },
   { type: 'smoke', pos: AT, r: 78 },
   { type: 'flash', pos: AT, angle: 0, affected: 1 },
   { type: 'deflect', pos: AT, angle: 0 },
-  { type: 'crack', pos: AT },
+  { type: 'crack', pos: AT, angle: 0 },
   { type: 'lockBroken', pos: AT, points: 250 },
   { type: 'sniperFire', a: AT, b: AT, target: 'player' },
   { type: 'playerHit', pos: AT },
   { type: 'relayHit', relay: 0, amount: 12 },
   { type: 'breach', relay: 0 },
-  { type: 'core', pos: AT },
+  { type: 'core', pos: AT, angle: 0 },
   { type: 'heartbeat', intensity: 0.5 },
   { type: 'act', act: 2 },
   { type: 'end', survived: true },
@@ -1557,6 +1689,39 @@ describe('arcade audio safety and pitch escalation', () => {
     expect(pulse(3)).toEqual([]);
   });
 
+  it('escalates the live tension by act and cuts the synth envelope immediately on mute or exit', () => {
+    const { tones, gains, Context } = fakeAudio();
+    vi.stubGlobal('AudioContext', Context);
+    const audio = new ArcadeAudio();
+    audio.setTension(1, 0);
+    expect(tones).toEqual([]);
+    audio.unlock();
+    audio.setTension(1, 0);
+    audio.setTension(1, 0.2); // the same beat and pitch are already playing
+    audio.setTension(1, 0.9);
+    audio.setTension(2, 20);
+    audio.setTension(2, 20.54);
+    audio.setTension(3, 45);
+    audio.setTension(3, 45.1);
+    audio.setTension(3, 45.17);
+    expect(tones).toEqual([110, 110, 146.83, 146.83 * 1.5, 68, 68 * 0.88]);
+    expect(gains[2].ramps.filter((n) => n > 0.001)).toEqual([0.035, 0.035, 0.05, 0.05, 0.11, 0.11 * 0.68]);
+
+    audio.setEnabled(false);
+    const count = gains[2].cancelled.length;
+    audio.setTension(3, 45.67);
+    expect(tones).toHaveLength(6);
+    expect(gains[0].set.at(-1)).toBe(0);
+    expect(gains[2].set.at(-1)).toBe(0);
+    expect(gains[2].cancelled).toHaveLength(count);
+    audio.setEnabled(true);
+    audio.setTension(3, 45.67);
+    expect(tones.at(-1)).toBe(68);
+    audio.playEvent({ type: 'end', survived: false });
+    expect(gains[2].cancelled).toHaveLength(count + 2);
+    expect(gains[2].set.at(-1)).toBe(0);
+  });
+
   it('starts each combo tier-up higher, and mute schedules nothing', () => {
     const { tones, Context } = fakeAudio();
     vi.stubGlobal('AudioContext', Context);
@@ -1564,7 +1729,7 @@ describe('arcade audio safety and pitch escalation', () => {
     audio.unlock();
     const roots = [2, 3, 4].map((multiplier) => {
       tones.length = 0;
-      audio.playEvent({ type: 'comboTier', multiplier });
+      audio.playEvent({ type: 'comboTier', multiplier, pos: AT, angle: 0 });
       return tones[0];
     });
     expect(roots).toEqual([2, 3, 4].map(tierRootFreq));
@@ -2028,9 +2193,9 @@ describe('ghost drone: the #1 run flies beside you', () => {
       const calls: Call[] = [];
       const renderer = new Renderer(fakeCanvas(calls) as unknown as HTMLCanvasElement);
       renderer.setAccessibility(accessible);
-      const draw = (s: GameState, extra: { ghost?: Ghost | null; attract?: boolean } = { ghost }) => {
+    const draw = (s: GameState, extra: { ghost?: Ghost | null; attract?: boolean } = { ghost }, frameDt = DT) => {
         calls.length = 0;
-        renderer.draw(s, { attract: false, cursor: null, frameDt: DT, ...extra });
+        renderer.draw(s, { attract: false, cursor: null, frameDt, ...extra });
         return calls;
       };
       return { renderer, draw };
@@ -2051,7 +2216,7 @@ describe('ghost drone: the #1 run flies beside you', () => {
         step(s, botInput(s));
         renderer.consume(s.events);
         if (s.frame % 3 !== 0 || s.phase !== 'playing') continue;
-        const calls = draw(s);
+        const calls = draw(s, { ghost }, 3 * DT);
         frames += 1;
         const tag = tagOf(calls);
         expect(tag).toBeGreaterThan(-1);
@@ -2098,6 +2263,76 @@ function fakeCanvas(calls: Array<{ op: string; args: unknown[]; fill: unknown; s
   });
   return { width: 0, height: 0, getContext: () => ctx, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }) };
 }
+
+describe('visual impact hold and reduced motion', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const scene = () => {
+    vi.stubGlobal('window', { devicePixelRatio: 1 });
+    vi.stubGlobal('document', { createElement: () => fakeCanvas() });
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const calls: NonNullable<Parameters<typeof fakeCanvas>[0]> = [];
+    const renderer = new Renderer(fakeCanvas(calls) as unknown as HTMLCanvasElement);
+    const game = quiet();
+    const draw = (frameDt: number) => {
+      calls.length = 0;
+      renderer.draw(game, { attract: false, cursor: null, frameDt });
+      return calls.filter((c) => c.op === 'setTransform')[1]?.args.slice(4) as [number, number] | undefined;
+    };
+    return { renderer, game, draw, calls };
+  };
+
+  const pos = { x: 640, y: 640 };
+  const impacts: Array<[GameEvent, number, number]> = [
+    [{ type: 'crack', pos, angle: 0 }, -3, 0],
+    [{ type: 'core', pos, angle: Math.PI / 2 }, 0, -2.5],
+    [{ type: 'comboTier', pos, angle: Math.PI, multiplier: 4 }, 2.5, 0],
+  ];
+
+  it.each(impacts)('holds $type on the canvas for 25 ms while simulation steps continue', (event, dx, dy) => {
+    const { game, renderer, draw, calls } = scene();
+    const [ox, oy] = draw(DT)!;
+    renderer.consume([event]);
+    const [x, y] = draw(DT)!;
+    expect([x - ox, y - oy]).toEqual([expect.closeTo(dx, 8), expect.closeTo(dy, 8)]);
+    expect(calls.some((c) => c.op === 'arc' && c.args[0] === pos.x && c.args[1] === pos.y && c.args[2] === 27)).toBe(true);
+    step(game, idleInput());
+    expect(draw(0.016)).toBeUndefined();
+    step(game, idleInput());
+    expect(draw(0.008)).toBeUndefined();
+    expect(game.t).toBeCloseTo(2 * DT, 9);
+    expect(game.hitStop).toBe(0);
+    expect(draw(0.001)).toBeDefined();
+    expect(calls.some((c) => c.op === 'arc' && c.args[0] === pos.x && c.args[1] === pos.y && c.args[2] === 27)).toBe(false);
+    expect(draw(0.061)).toEqual([ox, oy]);
+  });
+
+  it.each(['a11y', 'system'] as const)('gates the impact pulse, hold and kick with the %s setting, including during a hold', (setting) => {
+    const { renderer, draw, calls } = scene();
+    const switchMotion = (on: boolean) => {
+      if (setting === 'a11y') renderer.setAccessibility(on);
+      else renderer.setReducedMotionPreference(on);
+    };
+    const baseline = draw(DT);
+    renderer.consume([impacts[0][0]]);
+    expect(draw(DT)).not.toEqual(baseline);
+    switchMotion(true);
+    expect(draw(0.01)).toEqual(baseline);
+    for (const [event] of impacts) {
+      renderer.consume([event]);
+      expect(draw(DT)).toEqual(baseline);
+      expect(draw(DT)).toEqual(baseline);
+      expect(calls.some((c) => c.op === 'arc' && c.args[0] === pos.x && c.args[1] === pos.y && c.args[2] === 27)).toBe(false);
+    }
+    switchMotion(false);
+    expect(draw(DT)).toEqual(baseline);
+    renderer.consume([impacts[0][0]]);
+    expect(draw(DT)).not.toEqual(baseline);
+  });
+});
 
 /** Machado et al. (2009) dichromacy matrices, applied in linear RGB. */
 const CVD = {

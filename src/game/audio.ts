@@ -3,7 +3,13 @@
  * The AudioContext is only created inside a user gesture (unlock()). Without
  * WebAudio every method is a silent no-op.
  */
-import type { GameEvent } from './types';
+import type { Act, GameEvent } from './types';
+
+const TENSION = {
+  1: { start: 0, period: 0.9, pitch: 110, length: 0.12, gain: 0.035 },
+  2: { start: 20, period: 0.54, pitch: 146.83, length: 0.14, gain: 0.05 },
+  3: { start: 45, period: 0.66, pitch: 68, length: 0.14, gain: 0.11 },
+} as const;
 
 const PENTATONIC = [0, 2, 4, 7, 9];
 /** Major-chord semitone steps climbed by consecutive Smoke Veil lock breaks. */
@@ -27,6 +33,10 @@ export class ArcadeAudio {
   private noise: AudioBuffer | null = null;
   private lockOsc: OscillatorNode | null = null;
   private lockGain: GainNode | null = null;
+  private tensionOsc: OscillatorNode | null = null;
+  private tensionGain: GainNode | null = null;
+  private tensionAct: Act | null = null;
+  private tensionBeat = -1;
   private lastShot = 0;
   private unavailable = false;
   private streak = 0;
@@ -85,12 +95,60 @@ export class ArcadeAudio {
     lockGain.gain.value = 0;
     lockOsc.connect(lockFilter).connect(lockGain).connect(master);
     lockOsc.start();
-    Object.assign(this, { ctx, master, noise: buf, lockOsc, lockGain });
+    const tensionOsc = ctx.createOscillator();
+    const tensionGain = ctx.createGain();
+    tensionGain.gain.value = 0;
+    tensionOsc.connect(tensionGain).connect(master);
+    tensionOsc.start();
+    Object.assign(this, { ctx, master, noise: buf, lockOsc, lockGain, tensionOsc, tensionGain });
   }
 
   setEnabled(on: boolean): void {
     this.enabled = on;
-    if (this.master && this.ctx) this.master.gain.setTargetAtTime(on ? 0.55 : 0, this.ctx.currentTime, 0.02);
+    if (!on) this.setTension(null);
+    if (this.master && this.ctx) {
+      const t = this.ctx.currentTime;
+      this.master.gain.cancelScheduledValues(t);
+      if (on) this.master.gain.setTargetAtTime(0.55, t, 0.02);
+      else this.master.gain.setValueAtTime(0, t);
+    }
+  }
+
+  /** Read match time once per painted frame. Missed beats are never queued. */
+  setTension(act: Act | null, matchTime = 0): void {
+    if (!this.ctx || !this.tensionOsc || !this.tensionGain) return;
+    const t = this.ctx.currentTime;
+    const gain = this.tensionGain.gain;
+    if (act === null || !this.enabled || this.ctx.state !== 'running') {
+      if (this.tensionAct !== null) {
+        gain.cancelScheduledValues(t);
+        gain.setValueAtTime(0, t);
+      }
+      this.tensionAct = null;
+      this.tensionBeat = -1;
+      return;
+    }
+    const { start, period, pitch, length, gain: volume } = TENSION[act];
+    const elapsed = Math.max(0, matchTime - start) + 1e-9;
+    const cycle = Math.floor(elapsed / period);
+    const second = act === 3 && elapsed - cycle * period >= 0.16;
+    const beat = cycle * 2 + Number(second);
+    if (this.tensionAct === act && this.tensionBeat === beat) return;
+    this.tensionAct = act;
+    this.tensionBeat = beat;
+
+    const freq = act === 2 && cycle % 2 ? pitch * 1.5 : second ? pitch * 0.88 : pitch;
+    const peak = volume * (second ? 0.68 : 1) * (matchTime >= 50 ? 0.56 : 1);
+    const osc = this.tensionOsc;
+    osc.type = act === 2 ? 'triangle' : 'sine';
+    osc.frequency.cancelScheduledValues(t);
+    osc.frequency.setValueAtTime(freq, t);
+    if (act === 3) osc.frequency.exponentialRampToValueAtTime(freq * 0.68, t + length);
+    gain.cancelScheduledValues(t);
+    gain.setValueAtTime(0.0001, t);
+    gain.exponentialRampToValueAtTime(peak, t + 0.012);
+    gain.exponentialRampToValueAtTime(0.0001, t + length);
+    gain.setValueAtTime(0, t + length + 0.001);
   }
 
   /** Continuous sniper-lock warning hum, 0..1. */
@@ -103,6 +161,7 @@ export class ArcadeAudio {
 
   silence(): void {
     this.setLock(0);
+    this.setTension(null);
   }
 
   private tone(freq: number, dur: number, type: OscillatorType, vol: number, slideTo?: number, delay = 0): void {
@@ -269,6 +328,7 @@ export class ArcadeAudio {
 
   start(): void {
     this.streak = 0;
+    this.setTension(null);
     this.tone(330, 0.08, 'square', 0.1);
     this.tone(660, 0.12, 'square', 0.1, undefined, 0.08);
   }

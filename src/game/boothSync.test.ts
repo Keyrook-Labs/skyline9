@@ -158,10 +158,10 @@ describe('booth play-by-play feed', () => {
     const lines = (
       [
         { type: 'lockBroken', pos: at, points: 250 },
-        { type: 'crack', pos: at },
+        { type: 'crack', pos: at, angle: 0 },
         { type: 'jamCancel', pos: at, points: 200 },
-        { type: 'core', pos: at },
-        { type: 'comboTier', multiplier: 4 },
+        { type: 'core', pos: at, angle: 0 },
+        { type: 'comboTier', multiplier: 4, pos: at, angle: 0 },
         { type: 'breach', relay: 1 },
         { type: 'act', act: 3 },
         { type: 'end', survived: false },
@@ -185,12 +185,12 @@ describe('booth play-by-play feed', () => {
 
   it(`keeps the last ${FEED_MAX} lines with ids that only grow`, () => {
     const feed = emptyFeed();
-    for (let i = 0; i < FEED_MAX + 3; i++) recordFeed(feed, [{ type: 'crack', pos: at }], i);
+    for (let i = 0; i < FEED_MAX + 3; i++) recordFeed(feed, [{ type: 'crack', pos: at, angle: 0 }], i);
     expect(feed.items).toHaveLength(FEED_MAX);
     expect(feed.items.map((f) => f.t)).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
     expect(feed.items.map((f) => f.id)).toEqual([4, 5, 6, 7, 8, 9, 10, 11]);
     feed.items.length = 0; // a new match
-    recordFeed(feed, [{ type: 'core', pos: at }], 0);
+    recordFeed(feed, [{ type: 'core', pos: at, angle: 0 }], 0);
     expect(feed.items[0].id).toBe(12);
   });
 

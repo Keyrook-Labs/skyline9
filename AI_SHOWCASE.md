@@ -1,46 +1,50 @@
-# SKYLINE 9: AI-powered workflow story
+# One seed, two pilots, three screens
 
-A 60-second booth game built with AI coding agents that work from a written contract in the repo, gated by deterministic tests and checks in a real browser. This is the case study; [`docs_dev/JETBRAINS_AI_WORKFLOW.md`](docs_dev/JETBRAINS_AI_WORKFLOW.md) is the reference for the setup.
+**SKYLINE 9 // RELAY OVERRIDE v3.2.0 · Wave 14 · Category 3 Event Mini Game**
 
-## What an agent gets before it writes a line
+A second player should be able to walk up to the booth, take the first player's controls, face the same waves, and beat a flight they just watched. The crowd should see the lead change. Staff should be able to prepare the next seed with the venue Wi-Fi off. Each of those promises gave the coding agent something concrete to prove.
 
-| Context | Where | Why it matters |
-| --- | --- | --- |
-| Project rules | [`.junie/guidelines.md`](.junie/guidelines.md), where Junie looks for them | Determinism, 1280×800 fit, both palettes, untrusted input, ladder integrity, offline booth sync, licences |
-| One-click gates | `.idea/runConfigurations/`: **Dev Server**, **Run Tests**, **Build Pages** | Anyone opening the folder in WebStorm or IntelliJ IDEA runs the same checks |
-| A headless engine | `src/game/engine.ts`: fixed step, no DOM, no clock | An agent can play a whole match in a test and assert on it |
-| Screenshot hooks | `?warm`, `?preview=results`, `?qa`, `?screen=spectator&demo=1` | Any booth state opens from a URL |
+This case study is our entry for the **$1,000 Best AI-Powered Workflow Story** bonus. It follows the December 29 update's request for prompts, catches, and decisions from the build. [Tell Your AI Story](https://cloud9.devpost.com/updates/47942-tell-your-ai-story) · [Official rules](https://cloud9.devpost.com/rules)
 
-**How v3.0 was built.** The Booth Broadcast OS (Spectator Wall, Staff Ops, sync protocol) was written by an AI coding agent in a terminal session (Kiro CLI), outside the IDE. It read the guidelines first and was held to them by the same npm scripts the run configurations call.
+## The prompts we worked from
 
-## Loops that caught real bugs
+The first three are working briefs reconstructed from the repository's guidelines, implementation, and tests. The Wave 14 line is an excerpt from the release request.
 
-Tests passed in every case below unless noted. Looking at the running game found the problem.
+| Working prompt | Evidence it worked |
+| --- | --- |
+| **Seeded waves.** “Keep the engine headless and advance at a fixed 1/60 s timestep. Seed wave timing and placement with Mulberry32. Given the same config and input frames, compare the complete run across two replays, including the score and recorded flight.” | The same input stream produces the same schedule, score, events, relay integrity and pose trace. A same-input duel ends in an exact tie. [Engine specs](src/game/engine.test.ts) · [Duel specs](src/game/duel.test.ts) |
+| **Real P1 ghost.** “Capture P1's position, aim and strongest action every 0.1 s of match time, plus a 1 Hz score trace. Hold that data through the handoff. Launch P2 on the identical seed and interpolate the recorded flight under the hostile layers.” | The ghost follows the source flight through all 60 seconds, including between samples. Renaming P1 updates the ghost's callsign. P2 can track the live score difference. [Ghost playback](src/game/ghost.ts) · [Duel flow](src/game/duel.ts) |
+| **Zero-Wi-Fi broadcast.** “Run the kiosk, the crowd wall and Staff Ops on one browser profile. Use `BroadcastChannel` with a storage-event fallback, validate incoming messages, and hold a seed change until the current run and report are done.” | A three-window run exercised the wall feed, an Ops seed change queued mid-run, CSV export, and the two-click ladder reset. Channel tests deliver real messages and cover the fallback. [Broadcast code](src/game/boothSync.ts) · [Broadcast specs](src/game/boothSync.test.ts) |
+| **Wave 14.** “Micro hit-stop visual freeze (25ms visual-only impact flash/pulse) … NEVER altering deterministic wave/scoring ticks!” | The renderer holds a painted frame while the engine keeps stepping. A run produces the same highlight timestamps on every replay. The release comparison ran five input streams against v3.1.0 and matched simulation state at every fixed step. [Renderer](src/game/renderer.ts) · [Telemetry](src/game/telemetry.ts) |
 
-| Found by | Problem | Fix | Now guarded by |
-| --- | --- | --- | --- |
-| 1280×800 measurement (v2.5) | A new dock toggle pushed the dock to 1319 px and clipped Fullscreen | Tighter dock spacing | Rule 3 |
-| 844×390 screenshot (v2.7) | The touch stick reused the class `idle` and drew the kiosk border | Renamed the class | Touch-style scoping test |
-| Headless Chrome session (v2.8) | The autopilot preview could be locked as booth `#1` and become the ghost | `lockRun()` is the only path to storage | `preview runs never reach the event ladder` |
-| Wall screenshot (v3.0) | The act line and the demo-ladder subtitle were cut off | Shorter feed lines, stacked header | Overflow sweep at 1280×720, 1280×800 and 1920×1080 |
-| Switching browser tabs over DevTools (v3.0) | A wall opened beside the game in the same window would mirror a frozen kiosk, because hidden tabs get no animation frames | Snapshots report `paused`; the wall flies its demo until the kiosk is visible | `switches windows only when a run starts, or the current one is hidden or gone` |
-| A new unit test (v3.0) | A finished run reported `2e-12` seconds left | Round the snapshot clock to milliseconds | `on the report carries the rank and verdict` |
+![The same-seed duel on the spectator wall, with both pilots' callsigns, P2's live pace against P1 and a scan-to-race QR](docs_dev/screenshot-duel.png)
 
-## How v3.0 was verified
+## Where AI-assisted verification changed the build
 
-- **242 Vitest tests**, 40 of them for the broadcast layer: real `BroadcastChannel` delivery between two ends, the `localStorage` fallback, message validation, spectator state, Staff Ops commands, CSV escaping and the demo.
-- **Three windows, real input.** A DevTools-protocol script played the kiosk with mouse and keyboard while the wall and Ops console watched: a seed pushed mid-run stayed queued, ending a live run took two clicks, a locked score reached the wall, the CSV downloaded and the two-click reset emptied the ladder.
-- **Pixels against v2.9.1.** With the clock, frames and particle randomness frozen, gameplay at 1280×800 differs only in the version tag.
-- **Tuning by measurement.** The demo pilot's firing pattern was chosen by simulating daily seeds. Across 75 of them it ends ahead of the champion on 73, after trailing first on 63.
+| Catch | Reproduction and decision |
+| --- | --- |
+| **Cabinet overflow.** At 1280×800 the v2.5 dock reached 1319 px after the A11Y control landed. The v2.6 ghost pace lane also pushed the report over the shorter kiosk viewport. | Browser measurements caught clipping that headless tests missed. We tightened the dock and compact report spacing, and moved the copy notice into the existing card footprint. [Verification notes](docs_dev/JETBRAINS_AI_WORKFLOW.md#earlier-catches) |
+| **Card safe area.** Wave 14's first duel stamp band overlapped the QR tile by 13 px vertically where their columns met. | The new layout test caught it with a maximum-length event and seed. The verdict band now ends 20 px before the QR tile. The test checks the text box, the painted stamp, and QR geometry in both palettes. [Card layout and tests](src/game/engine.test.ts) |
+| **QR round-trip.** A convincing QR image gave us no evidence that its byte stream fit or would scan on a phone. The report also had to reserve space for the tile and its quiet zone. | The QR verification decodes generated symbols separately and checks both format copies, Reed–Solomon syndromes in each block, termination and padding. One symbol is pinned module for module against Apple CoreImage. The project log records phone-handoff scans via Apple Vision. [QR methodology](docs_dev/METHODOLOGY.md#8-challenge-qr) |
+| **Broadcast timing.** A wall beside a hidden kiosk tab could mirror a frozen feed because the browser throttled animation frames. A delayed packet could also arrive after a newer snapshot. | The kiosk publishes a paused state, the wall can return to its demo, and per-sender sequencing discards stale packets. Tests cover kiosk handover and protect the current ladder when Ops pushes a seed during play or the report. [Spectator and Ops specs](src/game/boothSync.test.ts) |
+| **Replay parity.** A “deterministic” match still produced a visible timing discrepancy at the buzzer. The finished broadcast snapshot could retain about `2e-12` seconds after 3,600 steps. | We rounded the broadcast clock to milliseconds and checked the final rank and verdict. Wave 14 used tick-by-tick comparison against the v3.1.0 source, including an early loss and both duel legs, with identical waves, scores, telemetry and poses. [Broadcast specs](src/game/boothSync.test.ts) |
 
-## What we learned
+![The Match Report with the telemetry scrubber over a same-seed score comparison](docs_dev/screenshot-results.png)
 
-1. **Determinism is the best context you can give an agent.** "Same seed, same 60 seconds" turns gameplay claims into assertions.
-2. **A rule with a test holds.** The square-corner, no-glow and ladder-integrity rules have tests, and new screens had to pass them too.
-3. **Tests don't see the screen.** Truncated text, a hidden tab and a clipped dock needed a browser. Make the agent open one and look.
+## Shortcuts we ruled out
 
-## Try the loop yourself
+| Shortcut | Why we rejected it |
+| --- | --- |
+| Schedule spawns from `Date.now()` or elapsed animation frames. | Dropped frames and tab visibility would change the match. Seeded schedules and `InputFrame` are the contract. Wave 14 sends presentation effects through renderer and audio consumers. |
+| Pull fonts from a CDN or cue music from an external audio URL. | The booth has to work over local HTTP with Wi-Fi off. Both fonts ship with the bundle and Web Audio generates the synth locally behind the existing SFX toggle. |
+| Script an impressive-looking P1 drone for P2 to chase. | The challenge is to beat the pilot who handed over the controls. P2 receives P1's sampled flight and score, including an early overrun, with the same seed locked at handoff. |
 
-1. Open the folder in WebStorm or IntelliJ IDEA and run **Run Tests**.
-2. Run **Dev Server**, then open `http://localhost:5173/?screen=spectator&demo=1`.
-3. In `src/game/boothSync.test.ts`, use the gutter icon beside `spectator wall state` to run that loop alone.
+![Staff Ops during a live run, with the next event and seed, kiosk health, screen links and the local ladder](docs_dev/screenshot-ops.png)
+
+## Reproduce the JetBrains IDE workflow
+
+1. Open the repository root in WebStorm or IntelliJ IDEA Ultimate with JavaScript/npm support. Select the project Node interpreter and run `npm ci`. The shared npm run configurations resolve `$PROJECT_DIR$/package.json`. Use **Dev Server** for Vite, **Run Tests** for Vitest and **Build Pages** for the static `docs/` build. [Shared run configurations](.idea/runConfigurations/)
+2. Give Junie [`.junie/guidelines.md`](.junie/guidelines.md) and attach [`AGENTS.md`](AGENTS.md) in Air or another agent session. These explain which invariants to hold and what to verify. Use the IDE diff and Vitest gutter actions to review one claim at a time. [Full setup and verification notes](docs_dev/JETBRAINS_AI_WORKFLOW.md)
+3. In JetBrains Air, enable the Air plugin if needed and use **Agent Sessions → New Session**. For parallel work, open separate sessions or temporary worktrees. Give the simulation stream `engine.ts`, `ghost.ts`, and a replay test. Give the presentation stream the Match Report, renderer, and PNG layout with seeded preview URLs. Give the booth stream `boothSync.ts` and the three-window test case. Keep the shared interfaces explicit, then review the diffs together and run the common test and build gates in the IDE. The v3.0 broadcast implementation used Kiro CLI with the same repository rules. The Air setup here is a reproducible way to run those streams in the IDE. [JetBrains Air setup](https://www.jetbrains.com/help/idea/agents-in-ide.html)
+
+The review that mattered most was a real booth interaction. Use `?preview=duel&seed=C9-GDC27` on the local v3.2.0 build. Verify a highlight against the two telemetry lanes, then download the verdict card. The timestamp, winner, score gap, and QR should tell the same story as the game. [Judge fast path](JUDGE.md)

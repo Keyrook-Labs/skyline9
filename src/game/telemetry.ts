@@ -3,7 +3,18 @@
  * Match Report SVG. Pure.
  */
 import { splitDelta, type Ghost, type Split, type SplitStatus } from './ghost';
-import type { TelemetryEvent, TelemetrySample } from './types';
+import type { ClutchHighlight, TelemetryEvent, TelemetrySample } from './types';
+
+export const highlightTime = (t: number): string => `T+${t.toFixed(2)}s`;
+
+export function highlightLabel(h: ClutchHighlight): string {
+  switch (h.kind) {
+    case 'overdrive': return h.combo > 0 ? `OVERDRIVE · ×${h.combo} COMBO` : 'OVERDRIVE · CORE PICKUP';
+    case 'lockBreak': return `FASTEST LOCK BREAK · ${h.ms}ms`;
+    case 'shieldCrack': return h.count > 1 ? `SHIELD CRACK STREAK · ×${h.count}` : 'SHIELD CRACK';
+    case 'zeroBreach': return 'ZERO-BREACH CLUTCH';
+  }
+}
 
 export interface SparkPoint {
   x: number;
@@ -187,4 +198,12 @@ export function readoutAt(samples: readonly TelemetrySample[], index: number, ri
     parts,
     text: parts.map((p) => p.text).join(' · '),
   };
+}
+
+/** Keep the sampled metrics and move the cursor to the moment within that second. */
+export function highlightReadout(samples: readonly TelemetrySample[], h: ClutchHighlight, rival?: Ghost | null): Readout | null {
+  const readout = readoutAt(samples, sampleAt(samples, h.t), rival);
+  if (!readout) return null;
+  const parts: Readout['parts'] = [{ tone: 'time', text: highlightTime(h.t) }, ...readout.parts.slice(1)];
+  return { ...readout, t: h.t, cursorT: h.t, parts, text: parts.map((p) => p.text).join(' · ') };
 }
