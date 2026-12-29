@@ -4,13 +4,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   NAV_NODES,
   WALLS,
+  dist,
   lineOfSight,
+  norm,
   pushOutOfRect,
   raycast,
   segmentCircleT,
   segmentRectT,
   smokeOccludes,
   steerPoint,
+  sub,
   wallsClear,
 } from './arena';
 import { A11Y_STORAGE_KEY, SHAKE_DAMPING, a11yFlag, loadA11y, saveA11y, shakeAmplitude } from './a11y';
@@ -106,6 +109,33 @@ import {
 } from './matchCard';
 import { QR_QUIET, encodeQr, fitQr, reedSolomon } from './qr';
 import { TICK_BAND, eventTotals, readoutAt, sampleAt, scorePace, sparkline, tickLaneY, toPath } from './telemetry';
+import {
+  DRAG_PX,
+  HOLD_MS,
+  SHOT_BUFFER,
+  STICK_DEADZONE,
+  STICK_RADIUS,
+  TAP_MS,
+  arcAim,
+  fireGesture,
+  idlePads,
+  isTap,
+  pressDown,
+  pressMove,
+  resolveAim,
+  smartTarget,
+  spendTouch,
+  stickVector,
+  tapTarget,
+  touchControlsOn,
+  touchFlag,
+  touchFrame,
+  touchedAfter,
+  trailBase,
+  veilAim,
+  visibleHostiles,
+  type TouchPads,
+} from './touch';
 import type { Act, GameEvent, GameState, InputFrame, MatchResult, TelemetrySample, Vec } from './types';
 
 const cfg = (seed = 1234) => makeConfig({ seed, seedLabel: 'TEST', mode: 'open' });
@@ -2299,5 +2329,394 @@ describe('match report ghost pace vs #1', () => {
       r.timeline.forEach((_, i) => expect(readoutAt(r.timeline, i, self)!.split.status).toBe('tied'));
       expect(scorePace(r.timeline, self.trace, 1018, 40).lead).toEqual([]);
     }
+  });
+});
+
+// ---------------------------------------------------------- touch controls
+
+describe('touch deck activation', () => {
+  it('is forced by ?touch=1 and nothing else', () => {
+    expect(touchFlag('?touch=1')).toBe(true);
+    expect(touchFlag('?seed=C9-GDC27&event=GDC+2027&booth=1&touch=1')).toBe(true);
+    for (const query of ['', '?touch', '?touch=', '?touch=0', '?touch=true', '?TOUCH=1', '?booth=1']) expect(touchFlag(query), query).toBe(false);
+  });
+
+  it('stays off on a mouse-and-keyboard desktop', () => {
+    const desktop = { forced: false, coarse: false, touched: false };
+    expect(touchControlsOn(desktop)).toBe(false);
+    let touched = false;
+    for (const type of ['mouse', 'mouse', 'pen', 'mouse']) touched = touchedAfter(touched, type);
+    expect(touchControlsOn({ ...desktop, touched })).toBe(false);
+  });
+
+  it('turns on for a finger-first device, a forced URL or a finger on the glass', () => {
+    const off = { forced: false, coarse: false, touched: false };
+    for (const key of ['forced', 'coarse', 'touched'] as const) expect(touchControlsOn({ ...off, [key]: true }), key).toBe(true);
+    // a touchscreen laptop: the deck follows the last pointer, and a pen changes nothing
+    expect(touchedAfter(false, 'touch')).toBe(true);
+    expect(touchedAfter(true, 'pen')).toBe(true);
+    expect(touchedAfter(true, 'mouse')).toBe(false);
+  });
+
+  it('leaves ?touch=1 out of shared and scanned links, so each phone decides for itself', () => {
+    const page = 'https://x.test/skyline9/?touch=1&seed=C9-GDC27';
+    expect(challengeUrl(page, 'C9-GDC27', 'GDC 2027')).not.toContain('touch');
+    expect(scanUrl(page, 'C9-GDC27', null)).toBe('https://x.test/skyline9/?seed=C9-GDC27');
+  });
+});
+
+describe('virtual movement stick', () => {
+  const base = { x: 100, y: 200 };
+  const thumb = (dx: number, dy: number) => stickVector(base, { x: base.x + dx, y: base.y + dy });
+
+  it('reads rest inside the deadzone and ramps from zero at its edge', () => {
+    const rest = STICK_RADIUS * STICK_DEADZONE;
+    expect(thumb(0, 0)).toEqual({ x: 0, y: 0 });
+    expect(thumb(rest - 0.5, 0)).toEqual({ x: 0, y: 0 });
+    expect(thumb(rest * 0.7, rest * 0.7)).toEqual({ x: 0, y: 0 }); // radial, not a square gate
+    const just = thumb(rest + 0.5, 0);
+    expect(just.x).toBeGreaterThan(0);
+    expect(just.x).toBeLessThan(0.02);
+  });
+
+  it('clamps to the unit circle and keeps the thumb direction', () => {
+    expect(thumb(STICK_RADIUS, 0)).toEqual({ x: 1, y: 0 });
+    expect(thumb(0, -STICK_RADIUS * 4)).toEqual({ x: 0, y: -1 });
+    for (const [dx, dy] of [[300, 400], [-90, 90], [45, -12], [-1, -500]]) {
+      const v = thumb(dx, dy);
+      expect(Math.hypot(v.x, v.y)).toBeLessThanOrEqual(1 + 1e-12);
+      expect(Math.atan2(v.y, v.x)).toBeCloseTo(Math.atan2(dy, dx), 9);
+    }
+    expect(Math.hypot(thumb(300, 400).x, thumb(300, 400).y)).toBeCloseTo(1, 9);
+  });
+
+  it('is a pure function of the thumb offset, the same space as a gamepad stick', () => {
+    const v = thumb(20, -31);
+    expect(thumb(20, -31)).toEqual(v);
+    const elsewhere = stickVector({ x: 512, y: 64 }, { x: 532, y: 33 });
+    expect(elsewhere.x).toBeCloseTo(v.x, 12);
+    expect(elsewhere.y).toBeCloseTo(v.y, 12);
+    expect(v).toEqual(radialDeadzone(20 / STICK_RADIUS, -31 / STICK_RADIUS, STICK_DEADZONE));
+    expect(stickVector(base, { x: Number.NaN, y: base.y }).x).toBe(0);
+  });
+
+  it('moves the drone exactly like the keyboard at full tilt', () => {
+    const drive = (moveX: number, moveY: number) => {
+      const s = quiet();
+      run(s, 45, () => ({ ...idleInput(), moveX, moveY }));
+      return s.player.pos;
+    };
+    const right = thumb(STICK_RADIUS, 0);
+    expect(drive(right.x, right.y)).toEqual(drive(1, 0));
+    const diag = thumb(200, 200);
+    const keys = drive(1, 1); // the engine normalizes a keyboard diagonal
+    expect(drive(diag.x, diag.y).x).toBeCloseTo(keys.x, 9);
+    expect(drive(diag.x, diag.y).y).toBeCloseTo(keys.y, 9);
+  });
+
+  it('trails the base behind a thumb that passes the rim', () => {
+    expect(trailBase(base, { x: base.x + STICK_RADIUS, y: base.y })).toBe(base);
+    const far = { x: base.x + 100, y: base.y + 100 };
+    const moved = trailBase(base, far);
+    expect(dist(moved, far)).toBeCloseTo(STICK_RADIUS, 9);
+    expect(moved.x - base.x).toBeCloseTo(moved.y - base.y, 9);
+  });
+});
+
+describe('thumb gestures', () => {
+  it('tells a tap from a drag, and remembers a drag that came back', () => {
+    const p = pressDown(1, { x: 10, y: 10 }, 1000);
+    expect(isTap(p, 1000 + TAP_MS - 1)).toBe(true);
+    expect(isTap(p, 1000 + TAP_MS)).toBe(false);
+    expect(pressMove(p, { x: 10 + DRAG_PX, y: 10 }).dragged).toBe(false);
+    const away = pressMove(p, { x: 11 + DRAG_PX, y: 10 });
+    expect(away.dragged).toBe(true);
+    expect(pressMove(away, { x: 10, y: 10 }).dragged).toBe(true);
+    expect(isTap(away, 1001)).toBe(false);
+  });
+
+  it('reads a FIRE press as pending, then auto once held, or aim once dragged', () => {
+    const p = pressDown(1, { x: 0, y: 0 }, 0);
+    expect(fireGesture(p, HOLD_MS - 1)).toBe('pending');
+    expect(fireGesture(p, HOLD_MS)).toBe('auto');
+    expect(fireGesture(pressMove(p, { x: 40, y: 0 }), 10)).toBe('aim');
+  });
+});
+
+describe('smart thumb aim', () => {
+  /** Drone at (640, 540): open floor below the central wall. */
+  const arena = () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 540 };
+    return s;
+  };
+  const veil = (x: number, y: number, r = 40) => ({ id: 99, pos: { x, y }, r, ttl: 5, maxTtl: 6 });
+
+  it('takes a locking sniper over anything nearer, a lock on the drone first', () => {
+    const s = arena();
+    const rusher = spawnEnemy(s, 'rusher', { x: 700, y: 540 });
+    expect(smartTarget(s)).toBe(rusher);
+    const onRelay = spawnEnemy(s, 'sniper', { x: 200, y: 560 }, { lockTarget: 0, lock: 0.9 });
+    expect(smartTarget(s)).toBe(onRelay);
+    const onDrone = spawnEnemy(s, 'sniper', { x: 1100, y: 540 }, { lockTarget: 'player', lock: 0.2 });
+    expect(smartTarget(s)).toBe(onDrone);
+  });
+
+  it('otherwise takes the nearest visible hostile', () => {
+    const s = arena();
+    spawnEnemy(s, 'jammer', { x: 1000, y: 540 });
+    const near = spawnEnemy(s, 'rusher', { x: 560, y: 600 });
+    spawnEnemy(s, 'sniper', { x: 80, y: 620 }); // settled, not locking
+    expect(smartTarget(s)).toBe(near);
+  });
+
+  it('never targets through a cover wall', () => {
+    const s = arena();
+    const hidden = spawnEnemy(s, 'sniper', { x: 640, y: 390 }, { lockTarget: 'player', lock: 0.8 });
+    const open = spawnEnemy(s, 'rusher', { x: 960, y: 540 });
+    expect(wallsClear(s.player.pos, hidden.pos)).toBe(false);
+    expect(visibleHostiles(s)).toEqual([open]);
+    expect(smartTarget(s)).toBe(open);
+    expect(tapTarget(s, hidden.pos, 60)).toBeNull();
+  });
+
+  it('never targets through smoke, or a hostile hiding inside a cloud', () => {
+    const s = arena();
+    const veiled = spawnEnemy(s, 'rusher', { x: 760, y: 540 });
+    const open = spawnEnemy(s, 'rusher', { x: 300, y: 540 });
+    s.smokes = [veil(700, 540)];
+    expect(smartTarget(s)).toBe(open);
+    s.smokes = [veil(760, 540)];
+    expect(smartTarget(s)).toBe(open);
+    expect(tapTarget(s, veiled.pos, 60)).toBeNull();
+    s.smokes = [];
+    expect(smartTarget(s)).toBe(veiled);
+  });
+
+  it("still sees out of the veil the drone is standing in", () => {
+    const s = arena();
+    const rusher = spawnEnemy(s, 'rusher', { x: 900, y: 540 });
+    s.smokes = [veil(660, 540, TUNING.smokeRadius)];
+    expect(smartTarget(s)).toBe(rusher);
+  });
+
+  it('passes over a shield it would only bounce off, while anything else is in sight', () => {
+    const s = arena();
+    const front = spawnEnemy(s, 'breacher', { x: 720, y: 540 }, { facing: Math.PI }); // shield toward the drone
+    expect(smartTarget(s)).toBe(front);
+    const rusher = spawnEnemy(s, 'rusher', { x: 300, y: 540 });
+    expect(smartTarget(s)).toBe(rusher);
+    front.shield = false;
+    expect(smartTarget(s)).toBe(front);
+  });
+
+  it('snaps an arena tap to the hostile under the thumb, else shoots the spot', () => {
+    const s = arena();
+    const a = spawnEnemy(s, 'rusher', { x: 900, y: 540 });
+    const b = spawnEnemy(s, 'rusher', { x: 940, y: 540 });
+    expect(tapTarget(s, { x: 930, y: 540 }, 40)).toBe(b);
+    expect(tapTarget(s, { x: 870, y: 540 }, 40)).toBe(a);
+    expect(tapTarget(s, { x: 900, y: 660 }, 40)).toBeNull();
+    const up = { x: 0, y: -1 };
+    expect(resolveAim(s, { kind: 'point', at: { x: 925, y: 545 }, snap: 40 }, up)).toEqual(b.pos);
+    expect(resolveAim(s, { kind: 'point', at: { x: 200, y: 700 }, snap: 40 }, up)).toEqual({ x: 200, y: 700 });
+    expect(resolveAim(s, { kind: 'drag', dir: { x: -1, y: 0 } }, up)).toEqual({ x: 640 - PAD_AIM_REACH, y: 540 });
+    s.enemies = [];
+    expect(resolveAim(s, { kind: 'smart' }, up)).toEqual({ x: 640, y: 540 - PAD_AIM_REACH });
+  });
+
+  it('is a pure, deterministic read of the state', () => {
+    const s = createGame(cfg(2027));
+    run(s, 60 * 22, botInput);
+    const before = structuredClone(s);
+    const read = () => [smartTarget(s)?.id, veilAim(s), arcAim(s), visibleHostiles(s).map((e) => e.id)];
+    expect(read()).toEqual(read());
+    expect(s).toEqual(before);
+  });
+});
+
+describe('thumb ability aim', () => {
+  it('throws SMOKE across a lock on the drone, breaking it', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 540 };
+    const sniper = spawnEnemy(s, 'sniper', { x: 1100, y: 540 }, { perch: { x: 1100, y: 540 }, sniperCd: 0 });
+    run(s, 30);
+    expect(sniper.lockTarget).toBe('player');
+    const at = veilAim(s)!;
+    expect(at).toEqual({ x: 710, y: 540 });
+    step(s, { ...idleInput(), aimX: at.x, aimY: at.y, smoke: true });
+    expect(s.stats.locksBroken).toBe(1);
+  });
+
+  it('covers a relay sightline at its nearest point, if the throw reaches', () => {
+    const s = quiet();
+    s.player.pos = { x: 250, y: 660 };
+    const relay = s.relays[0].pos;
+    const sniper = spawnEnemy(s, 'sniper', { x: 80, y: 620 }, { perch: { x: 80, y: 620 }, lockTarget: 0, lock: 0.4, sniperCd: 0 });
+    const at = veilAim(s)!;
+    expect(smokeOccludes(sniper.pos, relay, [{ pos: at, r: 1 }])).toBe(true);
+    step(s, { ...idleInput(), aimX: at.x, aimY: at.y, smoke: true });
+    expect(s.stats.locksBroken).toBe(1);
+    s.player.pos = { x: 1200, y: 100 };
+    sniper.lockTarget = 0;
+    sniper.lock = 0.4;
+    expect(veilAim(s)).toBeNull();
+  });
+
+  it('points FLASH at what a flash counters: tether, then shield, then lock, then nearest', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 540 };
+    expect(arcAim(s)).toBeNull();
+    const rusher = spawnEnemy(s, 'rusher', { x: 700, y: 540 });
+    expect(arcAim(s)).toEqual(rusher.pos);
+    const sniper = spawnEnemy(s, 'sniper', { x: 940, y: 540 }, { lockTarget: 'player', lock: 0.5 });
+    expect(arcAim(s)).toEqual(sniper.pos);
+    const breacher = spawnEnemy(s, 'breacher', { x: 420, y: 540 });
+    expect(arcAim(s)).toEqual(breacher.pos);
+    const jammer = spawnEnemy(s, 'jammer', { x: 640, y: 690 }, { channeling: true });
+    expect(arcAim(s)).toEqual(jammer.pos);
+    s.enemies = [];
+    spawnEnemy(s, 'jammer', { x: 640, y: 390 }, { channeling: true }); // behind the central wall
+    spawnEnemy(s, 'jammer', { x: 1200, y: 540 }, { channeling: true }); // out of range
+    expect(arcAim(s)).toBeNull();
+  });
+});
+
+describe('thumb frame', () => {
+  const up = { x: 0, y: -1 };
+  const ready = () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 540 };
+    return { s, pads: idlePads() };
+  };
+  const play = (s: GameState, pads: TouchPads, now = 0) => {
+    const f = touchFrame(s, pads, now, up);
+    step(s, { ...idleInput(), moveX: pads.move.x, moveY: pads.move.y, aimX: f.aim.x, aimY: f.aim.y, fire: f.fire, smoke: f.smoke, flash: f.flash });
+    spendTouch(pads, f, s.events.some((e) => e.type === 'shot'), DT);
+    return f;
+  };
+
+  it('holds fire at rest and rests the reticle on the smart target', () => {
+    const { s, pads } = ready();
+    const rusher = spawnEnemy(s, 'rusher', { x: 900, y: 540 });
+    const f = touchFrame(s, pads, 0, up);
+    expect(f).toEqual({ aim: rusher.pos, fire: false, smoke: false, flash: false });
+    s.enemies = [];
+    pads.move = { x: 0.6, y: 0 };
+    expect(touchFrame(s, pads, 0, up).aim).toEqual({ x: 640 + PAD_AIM_REACH, y: 540 }); // face where the stick points
+  });
+
+  it("fires a tap's shot once, at the smart target", () => {
+    const { s, pads } = ready();
+    spawnEnemy(s, 'rusher', { x: 900, y: 540 });
+    pads.shot = { intent: { kind: 'smart' }, ttl: SHOT_BUFFER };
+    play(s, pads);
+    expect([s.stats.shots, s.stats.kills, pads.shot]).toEqual([1, 1, null]);
+    run(s, 30);
+    expect(s.stats.shots).toBe(1);
+  });
+
+  it('keeps a tapped shot through the coil cooldown, then drops a stale one', () => {
+    const { s, pads } = ready();
+    s.player.fireCd = 0.15;
+    pads.shot = { intent: { kind: 'smart' }, ttl: SHOT_BUFFER };
+    for (let i = 0; i < 12; i++) play(s, pads);
+    expect([s.stats.shots, pads.shot]).toEqual([1, null]);
+    s.player.suppressed = 1;
+    pads.shot = { intent: { kind: 'smart' }, ttl: SHOT_BUFFER };
+    for (let i = 0; i < 90; i++) play(s, pads);
+    expect([s.stats.shots, pads.shot]).toEqual([1, null]); // no surprise bolt after suppression lifts
+  });
+
+  it('auto-fires a held FIRE pad and aims along a drag', () => {
+    const { s, pads } = ready();
+    const rusher = spawnEnemy(s, 'rusher', { x: 900, y: 540 });
+    pads.fire = pressDown(1, { x: 700, y: 300 }, 0);
+    expect(touchFrame(s, pads, HOLD_MS - 1, up).fire).toBe(false);
+    expect(touchFrame(s, pads, HOLD_MS, up)).toMatchObject({ aim: rusher.pos, fire: true });
+    pads.fire = pressMove(pads.fire, { x: 640, y: 300 });
+    expect(touchFrame(s, pads, 20, up)).toMatchObject({ aim: { x: 640 - PAD_AIM_REACH, y: 540 }, fire: true });
+    pads.fire = pressMove(pads.fire, pads.fire.start); // back to centre: keep the last direction
+    expect(touchFrame(s, pads, 30, { x: 1, y: 0 }).aim).toEqual({ x: 640 + PAD_AIM_REACH, y: 540 });
+  });
+
+  it('aims an untargeted SMOKE at the lock and holds the bolt for that step', () => {
+    const { s, pads } = ready();
+    spawnEnemy(s, 'rusher', { x: 560, y: 600 });
+    spawnEnemy(s, 'sniper', { x: 1100, y: 540 }, { perch: { x: 1100, y: 540 }, lockTarget: 'player', lock: 0.5, sniperCd: 0 });
+    pads.shot = { intent: { kind: 'smart' }, ttl: SHOT_BUFFER };
+    pads.smoke = true;
+    const f = play(s, pads);
+    expect(f).toEqual({ aim: { x: 710, y: 540 }, fire: false, smoke: true, flash: false });
+    expect([s.stats.locksBroken, s.stats.shots, pads.smoke]).toEqual([1, 0, false]);
+    play(s, pads);
+    expect(s.stats.shots).toBe(1); // the tapped shot follows on the next step
+  });
+
+  it('lets a thumb that is aiming steer the ability instead', () => {
+    const { s, pads } = ready();
+    spawnEnemy(s, 'sniper', { x: 1100, y: 540 }, { lockTarget: 'player', lock: 0.5 });
+    pads.arena = { id: 3, at: { x: 640, y: 690 }, snap: 40 };
+    pads.smoke = true;
+    expect(touchFrame(s, pads, 0, up).aim).toEqual({ x: 640, y: 690 });
+  });
+
+  it('throws one ability per step and holds presses through a hit-stop freeze', () => {
+    const { s, pads } = ready();
+    pads.smoke = true;
+    pads.flash = true;
+    s.hitStop = TUNING.hitStop;
+    expect(play(s, pads)).toMatchObject({ smoke: false, flash: false });
+    expect([pads.smoke, pads.flash]).toEqual([true, true]);
+    s.hitStop = 0;
+    expect(play(s, pads)).toMatchObject({ smoke: true, flash: false });
+    expect(play(s, pads)).toMatchObject({ smoke: false, flash: true });
+    expect([s.smokes.length, s.player.flashCd > 9, pads.smoke, pads.flash]).toEqual([1, true, false, false]);
+  });
+
+  it('plays a whole match from thumb input deterministically', () => {
+    const thumbs = (seed: number) => {
+      const s = createGame(cfg(seed));
+      const pads = idlePads();
+      let dir = up;
+      for (let i = 0; i < 60 * 75 && s.phase === 'playing'; i++) {
+        pads.move = stickVector({ x: 0, y: 0 }, { x: Math.cos(i / 80) * 60, y: Math.sin(i / 80) * 30 });
+        if (i % 14 === 0) pads.shot = { intent: { kind: 'smart' }, ttl: SHOT_BUFFER };
+        if (i % 480 === 0) pads.smoke = true;
+        if (i % 620 === 0) pads.flash = true;
+        const f = touchFrame(s, pads, (i * 1000) / 60, dir);
+        step(s, { ...idleInput(), moveX: pads.move.x, moveY: pads.move.y, aimX: f.aim.x, aimY: f.aim.y, fire: f.fire, smoke: f.smoke, flash: f.flash });
+        spendTouch(pads, f, s.events.some((e) => e.type === 'shot'), DT);
+        dir = norm(sub(f.aim, s.player.pos));
+      }
+      return s;
+    };
+    const a = thumbs(2027);
+    const b = thumbs(2027);
+    expect(a.result).toEqual(b.result);
+    expect(a.frame).toBe(b.frame);
+    expect(a.stats.kills).toBeGreaterThan(20);
+    expect(a.schedule).toEqual(createGame(cfg(2027)).schedule); // thumbs never change the waves
+  });
+});
+
+describe('touch styles stay off the mouse cabinet', () => {
+  const css = readFileSync(fileURLToPath(new URL('../styles.css', import.meta.url)), 'utf8');
+  const section = css.slice(css.indexOf('touch (phones) */'), css.indexOf('/* -------------------------------------------- accessibility mode */'));
+
+  it('scopes every rule to .is-touch or to an element only the thumb deck renders', () => {
+    const rules = section
+      .slice(section.indexOf('*/') + 2)
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/@(media|supports)[^{]*\{/g, '');
+    const selectors = [...rules.matchAll(/([^{}]+)\{[^{}]*\}/g)].flatMap((m) => m[1].split(',').map((x) => x.trim()));
+    expect(selectors.length).toBeGreaterThan(100);
+    const touchOnly = /^(html:has\(\.cab\.is-touch\)( body)?$|\.(cab\.is-touch|cell\.tools|results\.settling|stepper|step|touch-kit|deck|tz-move|stick|stick-tag|thumb|t-well|t-pie|t-track|t-arc|t-knob|rotate-hint)(?![\w-]))/;
+    for (const sel of selectors) expect(sel).toMatch(touchOnly);
+  });
+
+  it('keeps the thumb surfaces from scrolling or zooming the page', () => {
+    for (const sel of ['.cab.is-touch .stage.live', '.cab.is-touch .bar', '.tz-move', '.thumb'])
+      expect(new RegExp(`${sel.replaceAll('.', '\\.')}\\s*{[^}]*touch-action:\\s*none`).test(section), sel).toBe(true);
   });
 });

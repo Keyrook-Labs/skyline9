@@ -17,6 +17,7 @@ The design choices follow from these constraints:
 | No reading required | Shape-first enemies (chevron, diamond, hex ring, kite + shield arc). Telegraphs are geometric: the sniper's laser band narrows from 18 px to 2 px over 1.3 s, so the watching crowd can feel the timing. |
 | Short sessions with a skill ceiling | Combo tiers (×2 / ×3 / ×4) unlock a piercing railshot at ×3, so a good player's last 15 seconds look visibly different from a beginner's. |
 | A public, comparable result | A Daily Seed shared by every cabinet, `?seed=` challenge links for head-to-head play, a scan-to-challenge QR (§8), a local Top 5 ladder per event and seed, a live split against the #1 run (§6), and a downloadable 1200×675 result card. |
+| The queue outlasts the cabinet | The QR opens the same waves on the fan's phone, with thumb controls (§9). |
 | Not every player sees red against green | Accessibility mode (§7): Okabe-Ito hues, hostile shapes told apart by corner count, a bold reticle and reduced motion, one key or `?cb=1` away. |
 | Booth staff aren't developers | `?booth=1` opens the broadcast attract layout with Kiosk Mode on: dev chrome is hidden and the cabinet returns to attract after 20 s idle. `K` toggles Kiosk Mode, `F` goes fullscreen. Audio starts only after a user gesture, and the demo bot never makes sound. |
 
@@ -152,4 +153,29 @@ A link on a booth screen or in a shared image is only useful if a fan can open i
 - **Encoder.** `qr.ts` follows ISO/IEC 18004: byte mode, versions 1–40, levels L and M, Reed-Solomon over GF(256) with polynomial `0x11D`, block interleaving, finder, timing, alignment, format and version patterns, and all eight masks scored with the four penalty rules.
 - **Level and size.** A bigger module scans from further away, so the encoder takes level M unless L allows a larger whole-pixel module in the same box. The standard link becomes V5-M at 3 px per module in the 135 px report tile and V4-L at 4 px in the 164 px card tile. If a module would be under 2 px, no code is drawn.
 - **Contrast.** Carbon on white with at least 4 quiet modules on every side, in the default and the accessibility palette.
-- **Verification.** The unit tests read challenge-link symbols (versions 1–10, every mask, both levels) back with a separate decoder that checks both format copies, requires zero Reed-Solomon syndromes in every block and checks terminator and padding. One symbol is pinned module for module to Apple's CoreImage encoder, and version capacities are checked up to V40. The suite has 141 tests.
+- **Verification.** The unit tests read challenge-link symbols (versions 1–10, every mask, both levels) back with a separate decoder that checks both format copies, requires zero Reed-Solomon syndromes in every block and checks terminator and padding. One symbol is pinned module for module to Apple's CoreImage encoder, and version capacities are checked up to V40. The suite has 173 tests.
+
+## 9. Touch controls: from the booth QR to a phone
+
+The QR code is only worth scanning if the phone that opens it can play. Before v2.7 a finger could only drag the drone toward itself (Glide) while firing, so moving and aiming were one gesture and counter-play depended on the small dock buttons.
+
+**One engine, one input shape.** The thumbs produce the same `InputFrame` as the keyboard and gamepad. `engine.ts` has no touch code; the one edit is that the breacher's shield angle is now exported for smart aim. The seed therefore gives a phone the same waves, and the same inputs replay the same match, which a test checks by playing a full thumb-driven match twice.
+
+**Stick.** `v = radialDeadzone((thumb − base) / 52 px, 0.14)`, the gamepad's function with a smaller deadzone because glass has no spring drift. Magnitude ramps from 0 at the deadzone edge to 1 at 52 px and never exceeds 1. When the thumb passes the rim, the base trails it along the same line, so a reversal starts at once. At full tilt the drone moves exactly as it does with the keyboard.
+
+**Gestures.** A press on FIRE is *pending* until it travels 12 px (*aim*) or lasts 160 ms (*auto*). Lifted while pending, it owes one smart shot. A press in the stick zone lifted within 220 ms without travelling is an arena tap. A tapped shot is buffered for up to 0.35 s, so tapping during the 0.2 s coil cooldown doesn't lose it, while a shot blocked for longer (early in a 1.2 s suppression, say) is dropped instead of firing late.
+
+**Smart aim.** A thumb on glass can't point as finely as a mouse, so a tap without a direction needs a target. The rule is short enough to predict:
+
+1. Candidates are hostiles with a clear line from the drone: no cover wall and no smoke cloud between. Railshots do pass through smoke, but the assist doesn't see through it, so shooting into a veil stays a deliberate, manual play. A cloud the drone is standing in is ignored, or smoking a sniper lock would blind the player who did it.
+2. A sniper mid-lock comes first: on the drone before on a relay, then by lock progress.
+3. Then hostiles the bolt can damage, nearest first. A shielded breacher facing the drone ranks behind them, using the engine's own ±65° test.
+
+A drag on FIRE or a finger on the arena overrides all of it. An arena tap snaps only to a visible hostile within 36 CSS px of the finger.
+
+**Ability aim.** Smoke lands at the aim point and Flash is a cone, so a button press needs a direction too. With no thumb aiming, Smoke goes 70 units from the drone toward a sniper locking it (the autopilot's throw), or onto the nearest point of a relay sightline if the 320 px throw reaches it. Flash turns to a channeling jammer, then a shielded breacher, then a locking sniper, then the nearest hostile in range. An ability step holds the railshot so the bolt doesn't follow the ability's aim. A press made during a hit-stop freeze is held and aimed on the first live tick.
+
+**When the deck shows.** `?touch=1`, or `(pointer: coarse)`, or a touch since the last mouse or key input. A desktop matches none of them. All touch styles are scoped to `.cab.is-touch` or to elements only the deck renders, which a test enforces on the stylesheet.
+
+**Layout.** Below the cabinet's 1280×800, the dock gives way to the deck, the top bar compacts and the report scrolls with its actions pinned. In portrait the whole 16:9 arena sits above the thumbs, so they never cover a threat; landscape gives a bigger arena with the pads at its sides.
+

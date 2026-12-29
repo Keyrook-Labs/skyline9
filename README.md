@@ -1,12 +1,22 @@
 # SKYLINE 9 // RELAY OVERRIDE
 
-> **Play Now (60fps Browser Arcade, 0 login):** **[https://keyrook-labs.github.io/skyline9/](https://keyrook-labs.github.io/skyline9/)** · **Custom Booth Label:** [`?event=GDC+2027`](https://keyrook-labs.github.io/skyline9/?event=GDC+2027) · **Head-to-Head:** [`?seed=C9-GDC27`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027) · **Booth cabinet:** [`?booth=1`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027&booth=1)
+> **Play Now (60fps Browser Arcade, 0 login):** **[https://keyrook-labs.github.io/skyline9/](https://keyrook-labs.github.io/skyline9/)** · **Custom Booth Label:** [`?event=GDC+2027`](https://keyrook-labs.github.io/skyline9/?event=GDC+2027) · **Head-to-Head:** [`?seed=C9-GDC27`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027) · **Booth cabinet:** [`?booth=1`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027&booth=1) · **On a phone:** scan the Match Report's QR and play with your thumbs
 
 A 60-second top-down tactical reflex arcade game built for a **Cloud9 fan booth** at GDC or an esports LAN. Entry for the Cloud9 x JetBrains *Sky's The Limit* Hackathon 2026, Category 3 (Event Mini Game).
 
 You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`, `BRAVO`) for 60.0 seconds against five hostile archetypes. A run takes about a minute, the controls can be learned from the screen in seconds, and the crowd behind the player can read every threat from across the booth.
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
+
+## New in v2.7: from the booth QR to a phone
+
+A fan who scans **SCAN CHALLENGE** now gets a game they can play at once, on the same waves.
+
+- **Thumb deck.** A floating movement stick under the left thumb; **FIRE**, **SMOKE** and **FLASH** under the right, with live cooldown rings. Tap FIRE and the shot goes to the sniper that is locking or the nearest hostile in sight. Drag it to aim yourself, or tap the arena where you want the bolt. See [Touch controls](#touch-controls).
+- **Phone screens.** Attract Mode says **TAP TO DROP IN**, the top bar compacts, and the Match Report scrolls with **REMATCH** pinned on screen. Landscape and portrait have no horizontal overflow.
+- **Desktop is unchanged.** The deck appears only on finger-first devices, after a touch, or with `?touch=1`. At 1280×800 with a mouse, a frozen-clock pixel comparison with v2.6 differs only in the version tag.
+
+![Live touch play on an 844×390 phone on the C9-GDC27 seed: the movement stick deflected under the left thumb, FIRE, SMOKE and FLASH pads under the right, and hostiles closing on the relays](docs_dev/screenshot-mobile.png)
 
 ## New in v2.6
 
@@ -32,7 +42,7 @@ All names, units, shapes and sounds are original. The project uses no third-part
 npm install
 npm run dev          # http://localhost:5173
 npm run typecheck    # tsc --strict, no emit
-npm test             # Vitest: 141 headless engine / seed / audio / gamepad / telemetry / reticle HUD / ladder / ghost split + pace / QR / accessibility / match card / booth / autopilot / CSS tests
+npm test             # Vitest: 173 headless engine / seed / audio / gamepad / touch / telemetry / reticle HUD / ladder / ghost split + pace / QR / accessibility / match card / booth / autopilot / CSS tests
 npm run build        # typecheck + production bundle in dist/
 npm run build:pages  # static GitHub Pages bundle in docs/ (+ docs/.nojekyll)
 ```
@@ -45,6 +55,7 @@ URL hooks for booth setup, screenshots, demos and QA:
 | --- | --- |
 | `?seed=C9-GDC27` | [Head-to-head challenge](#head-to-head-challenge-seeds): seeded runs play the waves this code generates. It replaces the Daily Seed on the attract screen. Upper-cased, limited to `A-Z`, `0-9` and `-`, cut to 16 characters; a value with no letter or digit falls back to the Daily Seed. Combines with `?event=`. |
 | `?booth=1` | [Booth mode](#booth-mode-and-kiosk-mode): the broadcast attract layout with Kiosk Mode on. Combines with `?seed=` and `?event=`. |
+| `?touch=1` | [Touch controls](#touch-controls) on any device, for testing or a touchscreen cabinet. Shared links and QR codes never carry it. |
 | `?cb=1` | [Accessibility mode](#accessibility-mode): colorblind palette, shape-coded hostiles, bold reticle and reduced motion. It is remembered in this browser until the `A11Y` toggle turns it off. |
 | `?event=GDC+2027` | Sets the booth event label shown in the attract subtitle and on the match result card, and keys the local ladder. Upper-cased, limited to letters, digits, space and `' . - # / + & :`, cut to 24 characters. Defaults to `SKY’S THE LIMIT 2026`. |
 | `?warm=30` | Fast-forwards the attract-mode demo bot by 30 simulated seconds before the first frame. |
@@ -55,28 +66,42 @@ URL hooks for booth setup, screenshots, demos and QA:
 
 The attract screen carries the short version as a keycap strip: `WASD` Move · `LMB` Railshot · `Space / LB` Smoke Veil · `E / RB` Flash · Gamepad Plug & Play.
 
-| Action | Mouse + keyboard | Gamepad (Xbox / DualSense) | One-hand / touch |
+| Action | Mouse + keyboard | Gamepad (Xbox / DualSense) | Touch (phone / tablet) |
 | --- | --- | --- | --- |
-| Move | `WASD` / arrow keys | Left stick (0.18 radial deadzone) | `G` toggles **Glide**: the drone flies toward the cursor and holds a 120 px standoff |
-| Aim | Mouse cursor | Right stick; if untouched, the left stick direction, then the nearest visible hostile | Cursor / finger |
-| Precision Railshot | Left click, or `J` for keyboard-only play (hold to auto-fire) | `RT` or `A` (hold to auto-fire) | Tap / click |
-| Carbon Smoke Veil (8 s cooldown) | `Space` / right click / `Q` (lands at the cursor, max 320 px throw) | `LB` or `X` (lands at the reticle) | Tap the **SMOKE VEIL** dock slot |
-| Arc Flash Pulse (10 s cooldown) | `Shift` / `E` (55° cone, 340 px) | `RB` or `Y` | Tap the **ARC FLASH** dock slot |
-| Drop in | Any key or click | `Start` or `A` | Tap |
-| Rematch from the Match Report | `R` or `Space` | `Start` or `A` | Tap **REMATCH** |
-| Lock your initials | Type 3 characters, then `Enter` | D-pad dials, `X` locks | Tap each slot to step its letter, then **LOCK** |
+| Move | `WASD` / arrow keys | Left stick (0.18 radial deadzone) | Left-thumb stick (0.14 radial deadzone) |
+| Aim | Mouse cursor | Right stick; if untouched, the left stick direction, then the nearest visible hostile | Smart aim, a drag on **FIRE**, or a finger on the arena |
+| Precision Railshot | Left click, or `J` for keyboard-only play (hold to auto-fire) | `RT` or `A` (hold to auto-fire) | Tap **FIRE** or the arena (hold to auto-fire) |
+| Carbon Smoke Veil (8 s cooldown) | `Space` / right click / `Q` (lands at the cursor, max 320 px throw) | `LB` or `X` (lands at the reticle) | **SMOKE** |
+| Arc Flash Pulse (10 s cooldown) | `Shift` / `E` (55° cone, 340 px) | `RB` or `Y` | **FLASH** |
+| Drop in | Any key or click | `Start` or `A` | **TAP TO DROP IN** |
+| Rematch from the Match Report | `R` or `Space` | `Start` or `A` | **REMATCH** |
+| Lock your initials | Type 3 characters, then `Enter` | D-pad dials, `X` locks | Arrows above and below each slot, then **LOCK** |
 | Daily or Challenge Seed / Open Play | `N` or the mode buttons on the attract screen | — | Mode buttons |
-| SFX on/off | `M` | Dock toggle |
-| Accessibility mode | `C` | Dock `A11Y` toggle |
-| Booth Kiosk Mode | `K` | Dock toggle |
-| Fullscreen | `F` | Dock toggle |
-| Quit to attract | `Esc` | — |
+| SFX on/off | `M` | Dock toggle | Speaker button |
+| Accessibility mode | `C` | Dock `A11Y` toggle | `A11Y` button |
+| One-hand Glide (the drone flies to the cursor or finger) | `G` | — | Hand button, then hold the arena |
+| Booth Kiosk Mode | `K` | Dock toggle | — |
+| Fullscreen | `F` | Dock toggle | Fullscreen button, where the browser has it (not iPhone Safari) |
+| Quit to attract | `Esc` | — | **MENU** on the Match Report |
 
 Any key drops in from the attract screen except the staff hotkeys (`N`, `K`, `F`, `M`, `G`, `C`), `Esc`, `Tab`, function keys and browser shortcuts.
 
 On the Match Report, `R` rematches at once. While initials are part-typed, `R` is a letter; for initials that start with `R`, press `Enter` first. Typing and `Space` wait 0.9 s, so movement, fire or a veil thrown at the buzzer can't type initials or skip the report. On a pad, `Start` rematches at once and `A` waits the same 0.9 s because it is also fire. Initials dialled on a D-pad or tapped into the slots are locked for you if you leave the report.
 
 **Gamepad.** Plug in any controller that the browser reports with the standard mapping. Browsers only expose a pad after its first button press; from then on a `PAD` indicator lights up next to `KEYS` in the dock. Its slot is reserved even when no pad is connected, so the dock never shifts. The stick owns the aim reticle until the mouse moves again, so a mixed booth setup (pad for the player, mouse for staff) works without a toggle. Gamepad input also counts as activity for the Kiosk idle timer. The mapping is pure code in `src/game/gamepad.ts` and is unit-tested with plain objects.
+
+### Touch controls
+
+The thumb deck appears when the primary pointer is a finger (`(pointer: coarse)`), after any touch on a hybrid laptop (the next mouse or key press hides it again), or with `?touch=1`. A mouse-and-keyboard desktop never sees it.
+
+- **Stick.** It anchors where your thumb lands in the lower left and follows if you drag past its 52 px travel, so reversing is immediate. It produces the same deadzoned, unit-capped `(moveX, moveY)` as a gamepad stick, so the engine can't tell the devices apart. A quick tap in that zone counts as an arena tap.
+- **FIRE.** A tap shoots at the *smart target*: a sniper that is mid-lock (on you first, then on a relay), otherwise the nearest hostile you can damage. Walls and smoke hide hostiles from it, except the veil you are standing in, and a shield that would deflect the bolt is skipped while anything else is in sight. Hold to auto-fire, or drag to aim by hand. The reticle rests on the smart target, so you see where a tap will go.
+- **Arena.** Tap to shoot that spot; a hostile within a thumb's width snaps. Hold to keep firing.
+- **SMOKE and FLASH.** If your other thumb is aiming, they go where it points. Otherwise SMOKE breaks the most urgent sniper lock, and FLASH turns to a channeling jammer, then a shielded breacher, then a locking sniper, then the nearest hostile.
+- **A tap is never lost to the cooldown.** A tapped shot waits up to 0.35 s for the railshot coil.
+- **Buzzer guard.** The report ignores taps for 0.9 s, so a thumb still hammering FIRE can't rematch or press anything.
+
+All of the aim logic is pure and unit-tested in `src/game/touch.ts`. Portrait shows the whole arena with the thumbs below it; landscape gives a bigger arena.
 
 ## Gameplay
 
@@ -90,7 +115,7 @@ On the Match Report, `R` rematches at once. While initials are part-typed, `R` i
 | Shield Breacher | Armoured kite | A front shield (±65°) deflects railshots; reaching a relay takes 28 integrity | Flank it, or Arc Flash it to crack the shield permanently and expose it for 3.5 s of 2× crit damage |
 | Overclock Core | Rotating amber square | Bonus pickup, one per act, lasts 7 s | Grab it for +500, instant cooldown refresh and 3 s of Overdrive |
 
-**Reticle arcs.** During live play two hairline arcs ride the aiming reticle, so your eyes stay on the fight: Smoke Veil on the left (mint, or crimson while a sniper is locking you) and Arc Flash on the right (blue). Each arc fills upward as the ability recharges, pops when ready, then fades to a faint resting state. A pip underneath shows the railshot: blue when charging or ready, wider and amber when the bolt pierces, crimson while you are suppressed. The arcs never appear in attract mode. They follow the mouse or gamepad reticle, so keyboard-only play (no cursor) uses the dock.
+**Reticle arcs.** During live play two hairline arcs ride the aiming reticle, so your eyes stay on the fight: Smoke Veil on the left (mint, or crimson while a sniper is locking you) and Arc Flash on the right (blue). Each arc fills upward as the ability recharges, pops when ready, then fades to a faint resting state. A pip underneath shows the railshot: blue when charging or ready, wider and amber when the bolt pierces, crimson while you are suppressed. The arcs never appear in attract mode. They follow the mouse, gamepad or touch reticle, so keyboard-only play (no cursor) uses the dock.
 
 **Combo.** Each kill extends a 2.6 s combo window. The multiplier is ×2 at 5 kills, ×3 at 10 and ×4 at 20. From ×3 up, and during Overdrive, the railshot pierces every hostile on its line. A railshot that kills two or more hostiles freezes the simulation for a 35 ms hit-stop (two 60 Hz ticks). A Smoke or Flash press made during the freeze goes off on the next tick.
 
@@ -139,7 +164,7 @@ Add `?seed=C9-GDC27` to the URL and every screen opened with that link plays the
 
 ### Scan Challenge QR
 
-The Match Report shows a `SCAN CHALLENGE` tile, and the downloaded card carries the same link bottom right. A phone camera opens it on the same waves under the same event label. Ladders are saved per browser, so the booth's Top 5 and its ghost stay on the cabinet and the phone starts its own.
+The Match Report shows a `SCAN CHALLENGE` tile, and the downloaded card carries the same link bottom right. A phone camera opens it on the same waves under the same event label, with [touch controls](#touch-controls). Ladders are saved per browser, so the booth's Top 5 and its ghost stay on the cabinet and the phone starts its own.
 
 A cabinet running from a USB stick, `localhost` or a LAN address points the code at the public build (`https://keyrook-labs.github.io/skyline9/`), because a phone can't reach those. **COPY CHALLENGE LINK** still copies the cabinet's own address.
 
@@ -200,14 +225,16 @@ src/
     ghost.ts        1 Hz score trace, live split against the booth #1 run
     a11y.ts         ?cb=1 flag, saved accessibility choice, reduced-motion shake damping
     gamepad.ts      Pure Gamepad API mapping: radial deadzone, buttons, edge detection, aim fallback
+    touch.ts        Pure thumb controls: activation, floating stick, tap / hold / drag, smart aim and ability aim
     booth.ts        ?booth=1 flag, drop-in keys, Match Report key rules, D-pad initials
     renderer.ts     DPR-scaled Canvas 2D: cached blueprint layer, telegraphs, reticle arcs, act stingers, particles, minimap
     audio.ts        WebAudio synth (gesture-gated, mutable): railshot, smoke hiss, flash sweep, lock hum, combo and lock-break escalation, act brass, heartbeat
     matchCard.ts    Result card: data model → layout → canvas paint, PNG export, Copy Result text
     leaderboard.ts  localStorage Top 5 per event + seed, ?event= sanitizer
-    engine.test.ts  141 Vitest tests
+    engine.test.ts  173 Vitest tests
   App.tsx           44 px telemetry bar, canvas stage, attract overlay, Match Report, 36 px ability dock
-  styles.css        Cabinet chrome (palette tokens, hairlines, square corners)
+  TouchDeck.tsx     The thumb deck overlay (pointer events → touch.ts state)
+  styles.css        Cabinet chrome (palette tokens, hairlines, square corners) and the .is-touch phone layouts
 ```
 
 The engine never touches the DOM, `Math.random` or the wall clock. `step(state, input)` advances exactly one 1/60 s tick and appends `GameEvent`s, which the renderer turns into particles and the audio layer turns into sound. Given the same seed and the same inputs, a match replays bit-for-bit, and the test suite asserts this. See [`docs_dev/METHODOLOGY.md`](docs_dev/METHODOLOGY.md) for the reasoning and the math.
@@ -219,6 +246,7 @@ Runtime dependencies: `react`, `react-dom`, `lucide-react` (a few small UI icons
 - [`docs_dev/ARCHITECTURE.svg`](docs_dev/ARCHITECTURE.svg): module diagram
 - `docs_dev/screenshot-attract.png`, `docs_dev/screenshot-gameplay.png`, `docs_dev/screenshot-results.png`: 1280×800 headless Chrome captures (the gameplay and results frames come from real mouse + keyboard sessions driven over the Chrome DevTools Protocol)
 - `docs_dev/screenshot-matchcard.png`: a 1200×675 result card downloaded from the game in the same kind of session
+- `docs_dev/screenshot-mobile.png`: touch play on an emulated 844×390 phone (2× pixel ratio) with real touch events
 - [`docs_dev/METHODOLOGY.md`](docs_dev/METHODOLOGY.md): design rationale, determinism, occlusion math, game feel
 - [`docs_dev/DEMO_SCRIPT.md`](docs_dev/DEMO_SCRIPT.md): beat sheet for a demo video under 3 minutes
 - [`docs_dev/DEVPOST_SUBMISSION.md`](docs_dev/DEVPOST_SUBMISSION.md): ready-to-paste Devpost fields

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as RKeyboardEvent, PointerEvent as RPointerEvent, ReactNode } from 'react';
-import { Check, Gamepad2, Hand, Keyboard, Maximize, Volume2, VolumeX } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Gamepad2, Hand, Keyboard, Maximize, Volume2, VolumeX } from 'lucide-react';
+import TouchDeck from './TouchDeck';
 import { loadA11y, saveA11y } from './game/a11y';
-import { wallsClear } from './game/arena';
+import { norm, sub, wallsClear } from './game/arena';
 import { ArcadeAudio } from './game/audio';
 import { attractKeyStarts, boothFlag, dialInitials, resultsKey, type DialMove } from './game/booth';
 import { challengePartition, challengeSeed, challengeUrl, runCode, scanUrl } from './game/challenge';
@@ -46,6 +47,18 @@ import {
   toPath,
   type ReadoutTone,
 } from './game/telemetry';
+import {
+  SHOT_BUFFER,
+  SNAP_PX,
+  idlePads,
+  spendTouch,
+  touchControlsOn,
+  touchFlag,
+  touchFrame,
+  touchedAfter,
+  type TouchFrame,
+  type TouchSignals,
+} from './game/touch';
 import { dailySeed, freshSeed, openSeedLabel, type DailySeed } from './game/prng';
 import { QR_QUIET, fitQr, qrRuns } from './game/qr';
 import {
@@ -66,6 +79,8 @@ type PlayMode = 'daily' | 'open' | 'challenge';
 
 const IDLE_MS = 20_000;
 const DIAL_MOVES: readonly DialMove[] = ['up', 'down', 'left', 'right'];
+/** A thumb still hammering FIRE at the buzzer can't press a report button for this long. */
+const TOUCH_SETTLE_MS = 900;
 
 /** Initials being entered on the Match Report. */
 interface Entry {
@@ -134,6 +149,10 @@ const challenge = challengeSeed(params.get('seed'));
 const HOME_MODE: PlayMode = challenge ? 'challenge' : 'daily';
 /** `?booth=1`: unattended cabinet with the broadcast attract layout and Kiosk Mode on. */
 const boothMode = typeof window !== 'undefined' && boothFlag(window.location.search);
+/** `?touch=1`: show the thumb deck whatever the device. */
+const touchForced = typeof window !== 'undefined' && touchFlag(window.location.search);
+/** A phone or tablet's primary pointer is a finger. */
+const coarseQuery = typeof window !== 'undefined' ? window.matchMedia?.('(pointer: coarse)') : undefined;
 /** `?event=` value carried into shared links; the default label is left out. */
 const linkEvent = eventLabel === DEFAULT_EVENT_LABEL ? null : eventLabel;
 
@@ -324,7 +343,7 @@ const TICK_LANE: Record<TelemetryEvent, number> = { lockBreak: 0, shieldCrack: 1
  * and your score against the #1 run's (dashed). Hover, touch or focus + arrow keys scrubs the trace
  * one second at a time.
  */
-function Telemetry({ timeline, rival }: { timeline: TelemetrySample[]; rival: Ghost | null }) {
+function Telemetry({ timeline, rival, touch }: { timeline: TelemetrySample[]; rival: Ghost | null; touch: boolean }) {
   const sp = sparkline(timeline, TL_W, TL_H, 60, 3, TICK_BAND);
   const pace = scorePace(timeline, rival?.trace, TL_W, PACE_H, 60, 5);
   const totals = eventTotals(timeline);
@@ -354,7 +373,7 @@ function Telemetry({ timeline, rival }: { timeline: TelemetrySample[]; rival: Gh
     <div className="card-t">
       <div className="tl-h">
         <span className="tl-title">60S MATCH TELEMETRY</span>
-        <span className={`tl-hint ${readout ? 'off' : ''}`}>HOVER TO SCRUB</span>
+        <span className={`tl-hint ${readout ? 'off' : ''}`}>{touch ? 'DRAG TO SCRUB' : 'HOVER TO SCRUB'}</span>
         <div className={`tl-legend ${readout ? 'off' : ''}`}>
           <span className="tl-key k-relay">RELAY INTEGRITY</span>
           <span className="tl-key k-mult">COMBO ×</span>
@@ -430,6 +449,42 @@ function Telemetry({ timeline, rival }: { timeline: TelemetrySample[]; rival: Gh
         <span style={{ left: `${(45 / 60) * 100}%` }}>45S · ACT III</span>
         <span style={{ right: 0 }}>60S</span>
       </div>
+    </div>
+  );
+}
+
+/** The thumb version of the attract screen's keycap strip. */
+function TouchKit() {
+  return (
+    <div className="kit touch-kit" role="group" aria-label="Touch controls">
+      <div className="kit-h">TOUCH CONTROLS</div>
+      <ul>
+        <li>
+          <span className="keys">
+            <kbd>STICK</kbd>
+          </span>
+          <b>MOVE</b>
+        </li>
+        <li>
+          <span className="keys">
+            <kbd>FIRE</kbd>
+          </span>
+          <b>TAP · DRAG</b>
+        </li>
+        <li>
+          <span className="keys">
+            <kbd>ARENA</kbd>
+          </span>
+          <b>TAP TO SHOOT</b>
+        </li>
+        <li>
+          <span className="keys">
+            <kbd>SMOKE</kbd>
+            <kbd>FLASH</kbd>
+          </span>
+          <b>COUNTERS</b>
+        </li>
+      </ul>
     </div>
   );
 }
@@ -544,6 +599,12 @@ export default function App() {
   const [copied, setCopied] = useState<{ what: 'link' | 'result' | 'booth'; text: string; ok: boolean } | null>(null);
   const copyTimer = useRef(0);
   const [idleLeft, setIdleLeft] = useState(20);
+  const touchSignals = useRef<TouchSignals>({ forced: touchForced, coarse: !!coarseQuery?.matches, touched: false });
+  const [touchOn, setTouchOnState] = useState(() => touchControlsOn(touchSignals.current));
+  const touchOnRef = useRef(touchOn);
+  const pads = useRef(idlePads());
+  /** The report ignores taps while the match-ending thumbs are still coming down. */
+  const [settling, setSettling] = useState(false);
   const [padOn, setPadOnState] = useState(false);
   const padOnRef = useRef(false);
   const padRef = useRef<PadFrame>(idlePad());
@@ -558,8 +619,10 @@ export default function App() {
     smokeQueued: false,
     flashQueued: false,
     lastMove: { x: 0, y: -1 } as Vec,
-    /** Last device that steered the aim: a pad owns the reticle until the mouse moves again. */
-    lastDevice: 'mouse' as 'mouse' | 'pad',
+    /** Last device that steered the aim: a pad or the thumbs own the reticle until the mouse moves again. */
+    lastDevice: 'mouse' as 'mouse' | 'pad' | 'touch',
+    touchDir: { x: 0, y: -1 } as Vec,
+    touchPoint: { x: 640, y: 300 } as Vec,
     padDir: { x: 0, y: -1 } as Vec,
     padPoint: { x: 640, y: 300 } as Vec,
   });
@@ -623,6 +686,7 @@ export default function App() {
     audioRef.current.silence();
     input.current.keys.clear();
     input.current.fireMouse = false;
+    pads.current = idlePads();
     setBoard(loadBoard(store, partitionFor(modeRef.current, daily)));
     window.clearTimeout(copyTimer.current);
     setCopied(null);
@@ -642,6 +706,9 @@ export default function App() {
     inp.fireMouse = false;
     inp.smokeQueued = false;
     inp.flashQueued = false;
+    pads.current = idlePads();
+    inp.touchDir = { x: 0, y: -1 };
+    if (touchOnRef.current) inp.lastDevice = 'touch';
     audioRef.current.unlock();
     audioRef.current.start();
     setResult(null);
@@ -720,6 +787,47 @@ export default function App() {
     });
   }, []);
 
+  // Thumb deck: ?touch=1, a finger-first device, or the last pointer being a finger.
+  useEffect(() => {
+    const sync = (patch: Partial<TouchSignals>) => {
+      const on = touchControlsOn(Object.assign(touchSignals.current, patch));
+      if (on === touchOnRef.current) return;
+      touchOnRef.current = on;
+      if (!on) pads.current = idlePads();
+      setTouchOnState(on);
+    };
+    const onPointer = (e: PointerEvent) => sync({ touched: touchedAfter(touchSignals.current.touched, e.pointerType) });
+    const onKey = () => sync({ touched: false });
+    const onMedia = () => sync({ coarse: !!coarseQuery?.matches });
+    // a finger grants audio activation on release, wherever it lifts
+    const onLift = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') audioRef.current.unlock();
+    };
+    window.addEventListener('pointerup', onLift, true);
+    // capture phase: the deck is decided before the pointer reaches its own handler
+    window.addEventListener('pointerdown', onPointer, true);
+    window.addEventListener('pointermove', onPointer, true);
+    window.addEventListener('keydown', onKey, true);
+    coarseQuery?.addEventListener?.('change', onMedia);
+    return () => {
+      window.removeEventListener('pointerup', onLift, true);
+      window.removeEventListener('pointerdown', onPointer, true);
+      window.removeEventListener('pointermove', onPointer, true);
+      window.removeEventListener('keydown', onKey, true);
+      coarseQuery?.removeEventListener?.('change', onMedia);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (screen !== 'results' || !touchOnRef.current) return;
+    setSettling(true);
+    const timer = window.setTimeout(() => setSettling(false), TOUCH_SETTLE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setSettling(false);
+    };
+  }, [screen]);
+
   // ?qa exposes a read-only state probe for headless browser QA (never mutates the sim).
   useEffect(() => {
     if (!params.has('qa')) return;
@@ -735,10 +843,11 @@ export default function App() {
         waves: s.schedule.map((w) => ({ ...w })),
         t: s.t,
         score: s.score,
-        player: { ...s.player.pos, smokeCd: s.player.smokeCd, flashCd: s.player.flashCd, suppressed: s.player.suppressed },
+        player: { ...s.player.pos, aim: s.player.aim, smokeCd: s.player.smokeCd, flashCd: s.player.flashCd, suppressed: s.player.suppressed },
         enemies: s.enemies.map((e) => ({ kind: e.kind, x: e.pos.x, y: e.pos.y, lock: e.lock, lockTarget: e.lockTarget, channeling: e.channeling, shield: e.shield, confused: e.confused })),
         smokes: s.smokes.length,
         traces: s.traces.length,
+        touch: touchOnRef.current,
         stats: { ...s.stats },
         relays: s.relays.map((r) => r.integrity),
       };
@@ -772,7 +881,7 @@ export default function App() {
     ro.observe(canvas);
     void document.fonts?.ready.then(() => renderer.resize(true));
 
-    const readInput = (s: GameState): InputFrame => {
+    const readInput = (s: GameState, now: number): { frame: InputFrame; touched: TouchFrame | null } => {
       const inp = input.current;
       const k = inp.keys;
       const pad = padRef.current;
@@ -782,10 +891,22 @@ export default function App() {
       else if (pad.move.x || pad.move.y) {
         mx = pad.move.x;
         my = pad.move.y;
+      } else if (touchOnRef.current) {
+        mx = pads.current.move.x;
+        my = pads.current.move.y;
       }
       const usePad = inp.lastDevice === 'pad';
+      // a queued thumb action is always resolved, even if a mouse moved since
+      const t = pads.current;
+      const thumbs = touchOnRef.current && (inp.lastDevice === 'touch' || !!(t.shot || t.smoke || t.flash || t.fire));
+      const touched = thumbs ? touchFrame(s, t, now, inp.touchDir) : null;
       let aim: Vec;
-      if (usePad) {
+      if (touched) {
+        aim = touched.aim;
+        inp.touchPoint = aim;
+        const dir = norm(sub(aim, s.player.pos));
+        if (dir.x || dir.y) inp.touchDir = dir;
+      } else if (usePad) {
         const targets = s.enemies.filter((e) => wallsClear(s.player.pos, e.pos)).map((e) => e.pos);
         const r = padAimPoint(s.player.pos, pad, inp.padDir, targets);
         inp.padDir = r.dir;
@@ -800,14 +921,15 @@ export default function App() {
         moveY: my,
         aimX: aim.x,
         aimY: aim.y,
-        fire: k.has('j') || inp.fireMouse || pad.buttons.fire,
-        smoke: inp.smokeQueued,
-        flash: inp.flashQueued,
-        glide: glideRef.current && inp.cursorOn && !usePad,
+        fire: k.has('j') || inp.fireMouse || pad.buttons.fire || !!touched?.fire,
+        smoke: inp.smokeQueued || !!touched?.smoke,
+        flash: inp.flashQueued || !!touched?.flash,
+        // one-hand glide follows the cursor, or the finger held on the arena
+        glide: glideRef.current && (touched ? pads.current.arena !== null : inp.cursorOn && !usePad),
       };
       inp.smokeQueued = false;
       inp.flashQueued = false;
-      return frame;
+      return { frame, touched };
     };
 
     let raf = 0;
@@ -831,6 +953,9 @@ export default function App() {
         lastActivity.current = now;
         input.current.lastDevice = 'pad';
       }
+      // a thumb held perfectly still sends no events, but its player hasn't walked away
+      const held = pads.current;
+      if (held.fire || held.arena || held.move.x || held.move.y) lastActivity.current = now;
       const preScr = screenRef.current;
       // Match Report: Start rematches at once; A is also fire, so it waits out the buzzer
       const confirm =
@@ -858,7 +983,12 @@ export default function App() {
         steps += 1;
         if (scr === 'results') continue;
         const s = gameRef.current;
-        step(s, scr === 'attract' ? botInput(s) : readInput(s));
+        if (scr === 'attract') step(s, botInput(s));
+        else {
+          const { frame, touched } = readInput(s, now);
+          step(s, frame);
+          if (touched) spendTouch(pads.current, touched, s.events.some((ev) => ev.type === 'shot'), DT);
+        }
         for (const ev of s.events) events.push(ev);
         if (s.phase === 'over') {
           if (scr === 'attract') {
@@ -891,9 +1021,11 @@ export default function App() {
         cursor:
           input.current.lastDevice === 'pad' && padOnRef.current
             ? input.current.padPoint
-            : input.current.cursorOn
-              ? input.current.mouse
-              : null,
+            : input.current.lastDevice === 'touch' && touchOnRef.current
+              ? input.current.touchPoint
+              : input.current.cursorOn
+                ? input.current.mouse
+                : null,
         frameDt,
       });
       frames += 1;
@@ -966,6 +1098,7 @@ export default function App() {
     const onBlur = () => {
       input.current.keys.clear();
       input.current.fireMouse = false;
+      pads.current = idlePads();
     };
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
@@ -978,9 +1111,36 @@ export default function App() {
   }, [goAttract, saveTag, setEntry, setGlide, setKiosk, setMode, startMatch, toggleA11y, toggleFullscreen, toggleSfx]);
 
   // ----------------------------------------------------------------- pointer
+  /** A finger (or pen) while the thumb deck is up: it aims and fires instead of steering the cursor. */
+  const isThumb = (e: RPointerEvent) => touchOnRef.current && e.pointerType !== 'mouse';
+
+  /** World point under a client point, with the thumb-sized snap radius in world units. */
+  const arenaPoint = (clientX: number, clientY: number) => {
+    const r = rendererRef.current!;
+    const at = r.toWorld(clientX, clientY);
+    return { at, snap: r.toWorld(clientX + SNAP_PX, clientY).x - at.x };
+  };
+
+  const onThumb = () => {
+    audioRef.current.unlock();
+    lastActivity.current = performance.now();
+    input.current.lastDevice = 'touch';
+  };
+
+  /** One railshot at the tapped spot, snapped to a hostile under the finger. */
+  const onArenaTap = (clientX: number, clientY: number) => {
+    onThumb();
+    pads.current.shot = { intent: { kind: 'point', ...arenaPoint(clientX, clientY) }, ttl: SHOT_BUFFER };
+  };
+
   const onPointerMove = (e: RPointerEvent) => {
     const r = rendererRef.current;
     if (!r) return;
+    if (isThumb(e)) {
+      lastActivity.current = performance.now();
+      if (pads.current.arena?.id === e.pointerId) pads.current.arena = { id: e.pointerId, ...arenaPoint(e.clientX, e.clientY) };
+      return;
+    }
     input.current.mouse = r.toWorld(e.clientX, e.clientY);
     input.current.cursorOn = true;
     input.current.lastDevice = 'mouse';
@@ -989,21 +1149,27 @@ export default function App() {
   const onPointerDown = (e: RPointerEvent) => {
     audioRef.current.unlock();
     lastActivity.current = performance.now();
-    onPointerMove(e);
+    const thumb = isThumb(e);
+    if (!thumb) onPointerMove(e);
     const scr = screenRef.current;
     if (scr === 'attract') {
-      if (e.pointerType === 'touch') setGlide(true);
       startMatch();
       return;
     }
     if (scr !== 'playing') return;
-    if (e.pointerType === 'touch' && !glideRef.current) setGlide(true);
-    if (e.button === 2) input.current.smokeQueued = true;
+    if (thumb) {
+      onArenaTap(e.clientX, e.clientY);
+      pads.current.arena = { id: e.pointerId, ...arenaPoint(e.clientX, e.clientY) };
+    } else if (e.button === 2) input.current.smokeQueued = true;
     else if (e.button === 0) input.current.fireMouse = true;
     (e.target as Element).setPointerCapture?.(e.pointerId);
   };
+  const liftArena = (e: RPointerEvent) => {
+    if (pads.current.arena?.id === e.pointerId) pads.current.arena = null;
+  };
   const onPointerUp = (e: RPointerEvent) => {
     audioRef.current.unlock(); // touch grants user activation on release
+    if (isThumb(e)) return liftArena(e);
     if (e.button === 0) input.current.fireMouse = false;
     if (e.pointerType === 'touch') input.current.cursorOn = false;
   };
@@ -1017,7 +1183,10 @@ export default function App() {
     audioRef.current.unlock();
     lastActivity.current = performance.now();
     if (screenRef.current !== 'playing') return;
-    if (which === 'smoke') input.current.smokeQueued = true;
+    if (isThumb(e)) {
+      onThumb();
+      pads.current[which] = true;
+    } else if (which === 'smoke') input.current.smokeQueued = true;
     else input.current.flashQueued = true;
   };
 
@@ -1037,20 +1206,24 @@ export default function App() {
       ? saved
         ? `LOCKED AT #${saved}`
         : 'SAVED · OUTSIDE THE TOP 5'
-      : tag || entry.armed
-        ? padOn
-          ? 'ENTER OR X TO LOCK'
-          : 'ENTER TO LOCK'
-        : padOn
-          ? 'TYPE, OR DIAL ON THE D-PAD'
-          : 'TYPE OR TAP · STARTING WITH R? ENTER';
+      : touchOn
+        ? tag.length === 3
+          ? 'TAP LOCK TO SAVE'
+          : 'DIAL WITH THE ARROWS'
+        : tag || entry.armed
+          ? padOn
+            ? 'ENTER OR X TO LOCK'
+            : 'ENTER TO LOCK'
+          : padOn
+            ? 'TYPE, OR DIAL ON THE D-PAD'
+            : 'TYPE OR TAP · STARTING WITH R? ENTER';
   const boothBest = board[0]?.score ?? 0;
   const pace = paceTarget(hud.score, boothBest);
   const paceHot = screen === 'playing' && hud.remaining <= 15;
   const racing = hud.split.status !== 'no-trace';
 
   return (
-    <div className={`cab ${kiosk ? 'is-kiosk' : ''} ${clutch ? 'is-clutch' : ''} ${a11y ? 'is-a11y' : ''}`}>
+    <div className={`cab ${kiosk ? 'is-kiosk' : ''} ${clutch ? 'is-clutch' : ''} ${a11y ? 'is-a11y' : ''} ${touchOn ? 'is-touch' : ''}`}>
       <header className="bar">
         <div className="cell brand">
           <Mark />
@@ -1106,6 +1279,24 @@ export default function App() {
             </div>
           ))}
         </div>
+        {touchOn && (
+          <div className="cell tools" role="group" aria-label="Sound and display">
+            <button onClick={toggleSfx} aria-label="Sound" aria-pressed={sfx}>
+              {sfx ? <Volume2 size={15} /> : <VolumeX size={15} />}
+            </button>
+            <button onClick={() => setGlide(!glide)} aria-label="One-hand glide" aria-pressed={glide}>
+              <Hand size={15} />
+            </button>
+            <button onClick={toggleA11y} aria-label="Accessibility mode" aria-pressed={a11y}>
+              A11Y
+            </button>
+            {document.fullscreenEnabled && (
+              <button onClick={toggleFullscreen} aria-label="Fullscreen">
+                <Maximize size={15} />
+              </button>
+            )}
+          </div>
+        )}
       </header>
 
       <main
@@ -1114,10 +1305,13 @@ export default function App() {
         onPointerMove={onPointerMove}
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
+        onPointerCancel={liftArena}
         onPointerLeave={onPointerLeave}
         onContextMenu={(e) => e.preventDefault()}
       >
         <canvas ref={canvasRef} className="view" />
+
+        {touchOn && screen === 'playing' && <TouchDeck pads={pads} hud={hud} onThumb={onThumb} onArenaTap={onArenaTap} />}
 
         {attract && !boothMode && (
           <div className="attract">
@@ -1134,7 +1328,7 @@ export default function App() {
                 Hold three Sky-Relay beacons for <b>60.0 seconds</b>. Smoke the sniper locks. Flash the shields. Chain the combo.
               </p>
               <div className="cta">
-                <span className="blink">▶</span> PRESS ANY KEY OR GAMEPAD START
+                <span className="blink">▶</span> {touchOn ? 'TAP TO DROP IN' : 'PRESS ANY KEY OR GAMEPAD START'}
               </div>
               <div className="modes" onPointerDown={(e) => e.stopPropagation()}>
                 <button className={mode === HOME_MODE ? 'sel' : ''} onClick={() => setMode(HOME_MODE)}>
@@ -1145,9 +1339,11 @@ export default function App() {
                   <span className="k">OPEN PLAY</span>
                   <span className="v">RANDOM WAVES</span>
                 </button>
-                <span className="hint">
-                  <kbd>N</kbd> SWITCH
-                </span>
+                {!touchOn && (
+                  <span className="hint">
+                    <kbd>N</kbd> SWITCH
+                  </span>
+                )}
                 <button className={`boothlink ${copied?.what === 'booth' && copied.ok ? 'done' : ''}`} onClick={copyBoothLink} title="Copy a ?booth=1 link for another cabinet">
                   <span className="k">{copied?.what === 'booth' ? (copied.ok ? 'COPIED' : 'COPY FAILED') : 'COPY LINK'}</span>
                   <span className="v">BOOTH MODE</span>
@@ -1158,50 +1354,54 @@ export default function App() {
                   <span>{copied.text}</span>
                 </div>
               )}
-              <div className="kit" role="group" aria-label="Controls and gamepad ready">
-                <div className="kit-h">CONTROLS &amp; GAMEPAD READY</div>
-                <ul>
-                  <li>
-                    <span className="keys">
-                      <kbd>W</kbd>
-                      <kbd>A</kbd>
-                      <kbd>S</kbd>
-                      <kbd>D</kbd>
-                    </span>
-                    <b>MOVE</b>
-                  </li>
-                  <li>
-                    <span className="keys">
-                      <kbd>LMB</kbd>
-                    </span>
-                    <b>RAILSHOT</b>
-                  </li>
-                  <li>
-                    <span className="keys">
-                      <kbd>SPACE</kbd>
-                      <i>/</i>
-                      <kbd>LB</kbd>
-                    </span>
-                    <b>SMOKE VEIL</b>
-                  </li>
-                  <li>
-                    <span className="keys">
-                      <kbd>E</kbd>
-                      <i>/</i>
-                      <kbd>RB</kbd>
-                    </span>
-                    <b>FLASH</b>
-                  </li>
-                  <li className={padOn ? 'live' : ''}>
-                    <span className="keys">
-                      <Gamepad2 size={18} aria-hidden />
-                      <kbd>GAMEPAD</kbd>
-                    </span>
-                    <b>{padOn ? 'CONNECTED' : 'PLUG & PLAY'}</b>
-                  </li>
-                </ul>
-                <div className="kit-f">STICKS MOVE / AIM · RT FIRE · ALSO RMB/Q SMOKE · SHIFT FLASH · J FIRE · G GLIDE</div>
-              </div>
+              {touchOn ? (
+                <TouchKit />
+              ) : (
+                <div className="kit" role="group" aria-label="Controls and gamepad ready">
+                  <div className="kit-h">CONTROLS &amp; GAMEPAD READY</div>
+                  <ul>
+                    <li>
+                      <span className="keys">
+                        <kbd>W</kbd>
+                        <kbd>A</kbd>
+                        <kbd>S</kbd>
+                        <kbd>D</kbd>
+                      </span>
+                      <b>MOVE</b>
+                    </li>
+                    <li>
+                      <span className="keys">
+                        <kbd>LMB</kbd>
+                      </span>
+                      <b>RAILSHOT</b>
+                    </li>
+                    <li>
+                      <span className="keys">
+                        <kbd>SPACE</kbd>
+                        <i>/</i>
+                        <kbd>LB</kbd>
+                      </span>
+                      <b>SMOKE VEIL</b>
+                    </li>
+                    <li>
+                      <span className="keys">
+                        <kbd>E</kbd>
+                        <i>/</i>
+                        <kbd>RB</kbd>
+                      </span>
+                      <b>FLASH</b>
+                    </li>
+                    <li className={padOn ? 'live' : ''}>
+                      <span className="keys">
+                        <Gamepad2 size={18} aria-hidden />
+                        <kbd>GAMEPAD</kbd>
+                      </span>
+                      <b>{padOn ? 'CONNECTED' : 'PLUG & PLAY'}</b>
+                    </li>
+                  </ul>
+                  <div className="kit-f">STICKS MOVE / AIM · RT FIRE · ALSO RMB/Q SMOKE · SHIFT FLASH · J FIRE · G GLIDE</div>
+                </div>
+              )}
             </section>
             <aside className="side" onPointerDown={(e) => e.stopPropagation()}>
               <Ladder entries={board} status="LOCAL RUNS" sub={ladderSub} />
@@ -1256,16 +1456,20 @@ export default function App() {
             </aside>
             <div className="booth-prompt">
               <div className="cta">
-                <span className="blink">▶</span> PRESS ANY KEY OR GAMEPAD START
+                <span className="blink">▶</span> {touchOn ? 'TAP TO DROP IN' : 'PRESS ANY KEY OR GAMEPAD START'}
               </div>
-              <div className="booth-brief">HOLD 3 RELAYS FOR 60s · WASD MOVE · LMB RAILSHOT · SPACE SMOKE · E FLASH</div>
+              <div className="booth-brief">
+                {touchOn
+                  ? 'HOLD 3 RELAYS FOR 60s · LEFT THUMB MOVE · FIRE · SMOKE · FLASH'
+                  : 'HOLD 3 RELAYS FOR 60s · WASD MOVE · LMB RAILSHOT · SPACE SMOKE · E FLASH'}
+              </div>
             </div>
           </div>
         )}
 
         {screen === 'results' && result && (
           <div
-            className="results"
+            className={`results ${settling ? 'settling' : ''}`}
             onPointerDown={(e) => {
               e.stopPropagation();
               // a touch tap sends no pointermove, so count it against the kiosk idle timer here
@@ -1324,17 +1528,33 @@ export default function App() {
                     <span className="k">PILOT INITIALS</span>
                     <div className="tagrow">
                       <div className="slots">
-                        {[0, 1, 2].map((i) => (
-                          <button
-                            key={i}
-                            className={`slot ${i === (entry.dialled ? entry.cursor : tag.length) && saved === null ? 'cur' : ''}`}
-                            onClick={() => dial('up', i)}
-                            disabled={saved !== null}
-                            aria-label={`Initial ${i + 1}: ${tag[i] ?? 'empty'}. Press for the next character`}
-                          >
-                            {tag[i] ?? ''}
-                          </button>
-                        ))}
+                        {[0, 1, 2].map((i) => {
+                          const slot = (
+                            <button
+                              key={i}
+                              className={`slot ${i === (entry.dialled ? entry.cursor : tag.length) && saved === null ? 'cur' : ''}`}
+                              onClick={() => dial('up', i)}
+                              disabled={saved !== null}
+                              aria-label={`Initial ${i + 1}: ${tag[i] ?? 'empty'}. Press for the next character`}
+                            >
+                              {tag[i] ?? ''}
+                            </button>
+                          );
+                          // a thumb can't type: steppers dial both ways without a keyboard
+                          return touchOn ? (
+                            <div key={i} className="stepper">
+                              <button className="step" onClick={() => dial('up', i)} disabled={saved !== null} aria-label={`Initial ${i + 1}: next character`}>
+                                <ChevronUp size={16} aria-hidden />
+                              </button>
+                              {slot}
+                              <button className="step" onClick={() => dial('down', i)} disabled={saved !== null} aria-label={`Initial ${i + 1}: previous character`}>
+                                <ChevronDown size={16} aria-hidden />
+                              </button>
+                            </div>
+                          ) : (
+                            slot
+                          );
+                        })}
                       </div>
                       <button className="lock" onClick={saveTag} disabled={tag.length !== 3 || saved !== null}>
                         {saved === null ? 'LOCK' : 'LOCKED'} <kbd>ENTER</kbd>
@@ -1346,7 +1566,7 @@ export default function App() {
                   </div>
                 </div>
               </div>
-              <Telemetry timeline={result.timeline} rival={ghostRef.current} />
+              <Telemetry timeline={result.timeline} rival={ghostRef.current} touch={touchOn} />
               <div className="card-f">
                 {/* floats over the report, so a blocked copy never pushes the card past the screen */}
                 {copied && !copied.ok && copied.what !== 'booth' && (
@@ -1358,6 +1578,7 @@ export default function App() {
                   <b>R</b> INSTANT REMATCH · <b>START</b> / <b>A</b> ON PAD · <b>ESC</b> ATTRACT
                 </span>
                 <div className="actions">
+                  {touchOn && <button onClick={goAttract}>MENU</button>}
                   <button onClick={exportCard}>DOWNLOAD CARD (.PNG)</button>
                   <button className={`copy ${copied?.what === 'result' && copied.ok ? 'done' : ''}`} onClick={copyResult} title="Copy a text summary with the challenge link">
                     {copied?.what === 'result' && copied.ok && <Check size={13} aria-hidden />}
@@ -1436,7 +1657,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v2.6</div>
+        <div className="dev">v2.7</div>
       </footer>
     </div>
   );

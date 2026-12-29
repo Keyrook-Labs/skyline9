@@ -102,7 +102,7 @@ const ENEMY_SPEC: Record<EnemyKind, { hp: number; radius: number; speed: number 
 const RELAY_DAMAGE = { rusher: 14, breacher: 28, sniperShot: 12, jamPerSecond: 4.5 } as const;
 
 /** Breacher front shield covers ±65° around its facing. */
-const SHIELD_COS = Math.cos((65 * Math.PI) / 180);
+export const SHIELD_COS = Math.cos((65 * Math.PI) / 180);
 
 export const MODE_NAMES: Record<RunMode, string> = {
   daily: 'DAILY SEED',
