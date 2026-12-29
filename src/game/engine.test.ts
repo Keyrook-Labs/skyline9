@@ -3,8 +3,11 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   NAV_NODES,
+  RELAYS,
+  RELAY_RADIUS,
   WALLS,
   dist,
+  fitArena,
   lineOfSight,
   norm,
   pushOutOfRect,
@@ -18,7 +21,7 @@ import {
 } from './arena';
 import { A11Y_STORAGE_KEY, SHAKE_DAMPING, a11yFlag, loadA11y, saveA11y, shakeAmplitude } from './a11y';
 import { ArcadeAudio, lockBreakFreq, tierRootFreq } from './audio';
-import { attractKeyStarts, boothFlag, dialInitials, resultsKey, type DialMove } from './booth';
+import { attractKeyStarts, boothFlag, dialInitials, isBotRun, lockRun, previewFlag, previewRun, resultsKey, runPosition, type DialMove } from './booth';
 import {
   SEED_CODE_MAX,
   PUBLIC_PLAY_URL,
@@ -113,8 +116,10 @@ import {
   DRAG_PX,
   HOLD_MS,
   SHOT_BUFFER,
+  SNAP_PX,
   STICK_DEADZONE,
   STICK_RADIUS,
+  STICK_ZONE_MIN,
   TAP_MS,
   arcAim,
   fireGesture,
@@ -126,6 +131,7 @@ import {
   smartTarget,
   spendTouch,
   stickVector,
+  stickZone,
   tapTarget,
   touchControlsOn,
   touchFlag,
@@ -2715,8 +2721,182 @@ describe('touch styles stay off the mouse cabinet', () => {
     for (const sel of selectors) expect(sel).toMatch(touchOnly);
   });
 
+  it('keeps the report inside a 568px phone: the preview hint wraps and the initial dials narrow', () => {
+    expect(css).toMatch(/\.tagentry \.preview-note \+ \.hint \{ white-space: normal; \}/);
+    expect(section).toMatch(/max-width: 639px\) \{\s*\.cab\.is-touch \.tagrow \{ gap: 6px; \}\s*\.cab\.is-touch \.slot,\s*\.cab\.is-touch \.step \{ width: 32px; \}/);
+  });
+
   it('keeps the thumb surfaces from scrolling or zooming the page', () => {
     for (const sel of ['.cab.is-touch .stage.live', '.cab.is-touch .bar', '.tz-move', '.thumb'])
       expect(new RegExp(`${sel.replaceAll('.', '\\.')}\\s*{[^}]*touch-action:\\s*none`).test(section), sel).toBe(true);
+  });
+});
+
+// ------------------------------------------------- bot runs and the ladder
+
+describe('preview runs never reach the event ladder', () => {
+  const HERE = ladderPartition('GDC 2027', challengePartition('C9-GDC27'));
+  const config = makeConfig({ seed: challengeSeed('C9-GDC27')!.seed, seedLabel: 'C9-GDC27', mode: 'challenge' });
+  const bot = previewRun(config);
+  /** A weak run played by hand on the same waves: a drone that never moves or fires. */
+  const person = simulate(config, () => idleInput());
+  /** Stands in for localStorage and records every write. */
+  const spyStore = () => {
+    const inner = memoryStore();
+    const writes: string[] = [];
+    const setItem = (k: string, v: string) => {
+      writes.push(k);
+      inner.setItem(k, v);
+    };
+    return { writes, getItem: inner.getItem, setItem };
+  };
+
+  it('turns on for ?preview=results and nothing else', () => {
+    expect(previewFlag('?preview=results')).toBe(true);
+    expect(previewFlag('?seed=C9-GDC27&booth=1&preview=results')).toBe(true);
+    for (const query of ['', '?preview', '?preview=', '?preview=1', '?preview=RESULTS', '?warm=30']) expect(previewFlag(query), query).toBe(false);
+  });
+
+  it('never writes to localStorage, whatever initials are sent to LOCK', () => {
+    const store = spyStore();
+    expect(bot.result!.score).toBeGreaterThan(30_000); // an S+ autopilot run
+    for (const tag of ['C9A', 'AAA']) expect(lockRun(store, bot, { tag, partition: HERE, at: 1 })).toBeNull();
+    expect(store.writes).toEqual([]);
+    expect(loadBoard(store, HERE)).toEqual([]);
+  });
+
+  it('never ranks, and never takes the #1 ghost from a real run', () => {
+    const store = spyStore();
+    expect(lockRun(store, person, { tag: 'NOV', partition: HERE, at: 1 })?.position).toBe(1);
+    const written = store.getItem(STORAGE_KEY);
+    expect(projectedPosition(store, HERE, bot.result!.score)).toBe(1); // unguarded, it would lead
+    expect(runPosition(store, HERE, bot)).toBe(0);
+    expect(lockRun(store, bot, { tag: 'C9A', partition: HERE, at: 2 })).toBeNull();
+    expect([store.writes.length, store.getItem(STORAGE_KEY)]).toEqual([1, written]);
+    expect(ghostFor(loadBoard(store, HERE), 'challenge')?.tag).toBe('NOV');
+  });
+
+  it('marks only the preview run, so the next run on the same seed locks as normal', () => {
+    expect([isBotRun(bot), isBotRun(person), isBotRun(createGame(config))]).toEqual([true, false, false]);
+    const store = memoryStore();
+    expect(runPosition(store, HERE, person)).toBe(1);
+    const locked = lockRun(store, person, { tag: 'NOV', partition: HERE, at: 1 })!;
+    expect(locked.board[0]).toMatchObject({ tag: 'NOV', score: person.result!.score, trace: scoreTrace(person.result!.timeline) });
+  });
+
+  it('also refuses the attract demo and a run still in play', () => {
+    const store = spyStore();
+    const demo = simulate(makeConfig({ seed: 7, mode: 'attract' }), botInput);
+    expect(demo.result).not.toBeNull();
+    for (const run of [demo, createGame(config)]) {
+      expect(lockRun(store, run, { tag: 'C9A', partition: HERE, at: 1 })).toBeNull();
+      expect(runPosition(store, HERE, run)).toBe(0);
+    }
+    expect(store.writes).toEqual([]);
+  });
+
+  it('keeps the App on the guarded path: it saves through lockRun, never saveEntry', () => {
+    const app = readFileSync(fileURLToPath(new URL('../App.tsx', import.meta.url)), 'utf8');
+    expect(app).toMatch(/previewRun\(makeConfig/);
+    expect(app).toMatch(/lockRun\(store, gameRef\.current/);
+    expect(app).not.toMatch(/\bsaveEntry\b/);
+  });
+});
+
+// ---------------------------------------------------- landscape stick zone
+
+describe('landscape stick zone leaves ALPHA to the finger', () => {
+  /** Stage boxes on landscape touch screens: the viewport less the 36px compact bar, or 80px of cabinet chrome. */
+  const STAGES: Array<[number, number]> = [[568, 284], [640, 324], [667, 339], [844, 354], [932, 394], [1024, 732], [1180, 784], [1280, 720], [1920, 1000]];
+  const ALPHA = RELAYS[0].pos;
+  /** Where ALPHA sits on screen, in stage px. */
+  const alphaOn = (w: number, h: number) => {
+    const { k, ox, oy } = fitArena(w, h);
+    return { x: ox + ALPHA.x * k, y: oy + ALPHA.y * k, r: RELAY_RADIUS * k };
+  };
+  /** The zone is anchored bottom-left. A press inside it is the stick; anywhere else it reaches the arena. */
+  const onStick = (w: number, h: number, p: Vec) => p.x < stickZone(w, h).width && p.y > h - stickZone(w, h).height;
+  /** What App.tsx records for a finger held on the arena at a stage point. */
+  const holdAt = (w: number, h: number, p: Vec): TouchPads => {
+    const { k, ox, oy } = fitArena(w, h);
+    const at = { x: (p.x - ox) / k, y: (p.y - oy) / k };
+    return { ...idlePads(), arena: { id: 1, at, snap: SNAP_PX / k }, shot: { intent: { kind: 'point', at, snap: SNAP_PX / k }, ttl: SHOT_BUFFER } };
+  };
+  const hold = (s: GameState, pads: TouchPads, frames: number, glide = false) => {
+    for (let i = 0; i < frames; i++) {
+      const f = touchFrame(s, pads, (i * 1000) / 60, { x: 0, y: -1 });
+      step(s, { ...idleInput(), aimX: f.aim.x, aimY: f.aim.y, fire: f.fire, glide });
+      spendTouch(pads, f, s.events.some((e) => e.type === 'shot'), DT);
+    }
+  };
+
+  it('never covers the ALPHA hull, at any landscape size', () => {
+    for (const [w, h] of STAGES) {
+      const a = alphaOn(w, h);
+      for (const dx of [-a.r - 4, -a.r, 0, a.r]) expect(onStick(w, h, { x: a.x + dx, y: a.y }), `${w}×${h} ${dx}`).toBe(false);
+      // the upper arena above ALPHA's column is free too
+      expect(onStick(w, h, { x: 24, y: h * 0.3 }), `${w}×${h} upper left`).toBe(false);
+    }
+  });
+
+  it('keeps the resting stick and the bottom-left corner under the thumb', () => {
+    for (const [w, h] of STAGES) {
+      const { width } = stickZone(w, h);
+      expect(width).toBeGreaterThanOrEqual(STICK_ZONE_MIN);
+      // the same clamp the stylesheet places the resting stick with
+      const rest = Math.min(80, Math.max(60, width - 60));
+      for (const p of [{ x: rest, y: h - 80 }, { x: 16, y: h - 16 }]) expect(onStick(w, h, p), `${w}×${h}`).toBe(true);
+    }
+  });
+
+  it('a press held on ALPHA shoots what is there and keeps firing', () => {
+    const [w, h] = [844, 354];
+    expect(onStick(w, h, alphaOn(w, h))).toBe(false);
+    const s = quiet();
+    s.player.pos = { x: 640, y: 540 };
+    spawnEnemy(s, 'rusher', { x: 262, y: 492 });
+    hold(s, holdAt(w, h, alphaOn(w, h)), 90);
+    expect(s.stats.kills).toBe(1);
+    expect(s.stats.shots).toBeGreaterThanOrEqual(6); // 1.5 s of auto-fire
+    // still aimed at ALPHA from wherever recoil has nudged the drone
+    expect(s.player.aim).toBeCloseTo(Math.atan2(ALPHA.y - s.player.pos.y, ALPHA.x - s.player.pos.x), 2);
+  });
+
+  it('one-hand Glide held on ALPHA flies the drone to it', () => {
+    const s = quiet();
+    s.player.pos = { x: 640, y: 540 };
+    hold(s, holdAt(844, 354, alphaOn(844, 354)), 180, true);
+    expect(dist(s.player.pos, ALPHA)).toBeLessThan(TUNING.glideStandoff + 10);
+  });
+
+  it('is applied to the landscape stick zone by the stylesheet and the deck', () => {
+    const css = readFileSync(fileURLToPath(new URL('../styles.css', import.meta.url)), 'utf8');
+    expect(css).toMatch(/@media \(orientation: landscape\), \(min-width: 1000px\) \{\s*\.cab\.is-touch \.tz-move \{ width: var\(--stick-w/);
+    const deck = readFileSync(fileURLToPath(new URL('../TouchDeck.tsx', import.meta.url)), 'utf8');
+    expect(deck).toContain('setZone(stickZone(el.clientWidth, el.clientHeight))');
+  });
+});
+
+// ------------------------------------------------------------ font licenses
+
+describe('font licenses ship with the bundle', () => {
+  const read = (path: string) => readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), 'utf8');
+  /** Every @fontsource family the app bundles. */
+  const fonts = [...new Set([...read('src/main.tsx').matchAll(/@fontsource\/([a-z-]+)\//g)].map((m) => m[1]))].sort();
+
+  it('carries each font\'s copyright notice and full SIL OFL 1.1 text, verbatim', () => {
+    expect(fonts).toEqual(['jetbrains-mono', 'space-grotesk']);
+    const notices = read('public/THIRD_PARTY_LICENSES.txt');
+    for (const font of fonts) {
+      const license = read(`node_modules/@fontsource/${font}/LICENSE`);
+      expect(license).toContain('SIL OPEN FONT LICENSE Version 1.1');
+      expect(notices, font).toContain(license);
+    }
+    expect(read('THIRD_PARTY_LICENSES.txt')).toBe(notices);
+  });
+
+  it('ships them in the GitHub Pages bundle beside the WOFF2 files', () => {
+    const shipped = read('docs/THIRD_PARTY_LICENSES.txt');
+    for (const font of fonts) expect(shipped, 'run npm run build:pages').toContain(read(`node_modules/@fontsource/${font}/LICENSE`));
   });
 });

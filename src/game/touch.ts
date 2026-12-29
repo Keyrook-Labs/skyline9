@@ -5,7 +5,7 @@
  * these calls and their result into the same InputFrame the keyboard and gamepad
  * produce, so the engine stays deterministic.
  */
-import { add, clamp, dist, dot, fromAngle, len, lineOfSight, norm, scale, sub, wallsClear } from './arena';
+import { RELAYS, RELAY_RADIUS, add, clamp, dist, dot, fitArena, fromAngle, len, lineOfSight, norm, scale, sub, wallsClear } from './arena';
 import { SHIELD_COS, TUNING } from './engine';
 import { PAD_AIM_REACH, radialDeadzone } from './gamepad';
 import type { Enemy, GameState, Vec } from './types';
@@ -46,6 +46,25 @@ export function trailBase(base: Vec, thumb: Vec): Vec {
   const d = dist(base, thumb);
   if (d <= STICK_RADIUS) return base;
   return add(base, scale(sub(thumb, base), (d - STICK_RADIUS) / d));
+}
+
+// ------------------------------------------------------------- stick zone
+
+/** CSS px between the stick zone and the ALPHA relay's hull, so a thumb on ALPHA reaches the arena. */
+export const RELAY_CLEARANCE = 20;
+/** Narrowest zone: the smallest phones still need room to land a thumb. */
+export const STICK_ZONE_MIN = 112;
+
+/**
+ * The landscape floating-stick zone, anchored bottom-left of a `w` × `h` stage.
+ * A press inside it moves the drone; a press outside reaches the arena, where a
+ * held finger fires and steers one-hand Glide. The zone stops short of ALPHA,
+ * the relay on the left-thumb side, and leaves the top of the arena free.
+ */
+export function stickZone(w: number, h: number): { width: number; height: number } {
+  const { k, ox } = fitArena(w, h);
+  const alphaEdge = ox + (RELAYS[0].pos.x - RELAY_RADIUS) * k;
+  return { width: Math.round(clamp(alphaEdge - RELAY_CLEARANCE, STICK_ZONE_MIN, w * 0.4)), height: Math.round(h * 0.6) };
 }
 
 // --------------------------------------------------------------- gestures

@@ -5,7 +5,18 @@ import TouchDeck from './TouchDeck';
 import { loadA11y, saveA11y } from './game/a11y';
 import { norm, sub, wallsClear } from './game/arena';
 import { ArcadeAudio } from './game/audio';
-import { attractKeyStarts, boothFlag, dialInitials, resultsKey, type DialMove } from './game/booth';
+import {
+  attractKeyStarts,
+  boothFlag,
+  dialInitials,
+  isBotRun,
+  lockRun,
+  previewFlag,
+  previewRun,
+  resultsKey,
+  runPosition,
+  type DialMove,
+} from './game/booth';
 import { challengePartition, challengeSeed, challengeUrl, runCode, scanUrl } from './game/challenge';
 import {
   ACT_NAMES,
@@ -27,13 +38,11 @@ import {
   browserStore,
   ladderPartition,
   loadBoard,
-  projectedPosition,
   sanitizeEventLabel,
-  saveEntry,
   type BoardEntry,
 } from './game/leaderboard';
 import { padAimPoint, padStep, pickPad, releasedButtons, releasedMenu, type PadFrame } from './game/gamepad';
-import { ghostFor, liveSplit, scoreTrace, type Ghost, type Split } from './game/ghost';
+import { ghostFor, liveSplit, type Ghost, type Split } from './game/ghost';
 import {
   EVENT_LABELS,
   TICK_BAND,
@@ -138,7 +147,7 @@ function snapshot(s: GameState, ghost: Ghost | null = null): Hud {
   };
 }
 
-/** Dev/screenshot hooks: ?warm=12 fast-forwards the attract demo, ?preview=results shows a bot-played report. */
+/** Dev/screenshot hooks: ?warm=12 fast-forwards the attract demo, ?qa exposes a read-only state probe. */
 const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
 const warmSeconds = Math.min(55, Math.max(0, Number(params.get('warm')) || 0));
 /** Booth event label: `?event=GDC+2027` → `GDC 2027` (sanitized, 24 chars max). */
@@ -169,7 +178,7 @@ function runFor(mode: PlayMode, daily: DailySeed): { seed: number; label: string
   return { seed, label: openSeedLabel(seed) };
 }
 
-/** Clipboard API, with a hidden-textarea fallback for insecure origins (a LAN IP, a USB stick). */
+/** Clipboard API, with a hidden-textarea fallback for insecure origins (a booth PC on a LAN IP). */
 async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard) {
@@ -659,22 +668,13 @@ export default function App() {
   }, [store]);
 
   const saveTag = useCallback(() => {
-    const r = gameRef.current.result;
     const t = entryRef.current.tag;
-    if (!r || t.length !== 3 || savedRef.current !== null) return;
-    const { board: b, position } = saveEntry(store, {
-      tag: t,
-      score: r.score,
-      rank: r.rank,
-      partition: partitionFor(modeRef.current, daily),
-      peakCombo: r.stats.peakCombo,
-      accuracy: r.accuracy,
-      at: Date.now(),
-      trace: scoreTrace(r.timeline),
-    });
-    savedRef.current = position;
-    setSaved(position);
-    setBoard(b);
+    if (t.length !== 3 || savedRef.current !== null) return;
+    const locked = lockRun(store, gameRef.current, { tag: t, partition: partitionFor(modeRef.current, daily), at: Date.now() });
+    if (!locked) return;
+    savedRef.current = locked.position;
+    setSaved(locked.position);
+    setBoard(locked.board);
   }, [daily, store]);
 
   const goAttract = useCallback(() => {
@@ -724,7 +724,7 @@ export default function App() {
   /** D-pad moves act on the cursor; a tap on a slot passes that slot's index. */
   const dial = useCallback(
     (move: DialMove, slot = entryRef.current.cursor) => {
-      if (savedRef.current !== null) return;
+      if (savedRef.current !== null || isBotRun(gameRef.current)) return;
       setEntry({ ...dialInitials(entryRef.current.tag, slot, move), dialled: true });
     },
     [setEntry],
@@ -857,18 +857,17 @@ export default function App() {
     };
   }, []);
 
+  // ?preview=results: the report on an autopilot run. It is shown, never saved or ranked (see lockRun).
   useEffect(() => {
-    if (params.get('preview') !== 'results') return;
+    if (!previewFlag(window.location.search)) return;
     const { seed, label } = runFor(HOME_MODE, daily);
-    const s = createGame(makeConfig({ seed, seedLabel: label, mode: HOME_MODE }));
-    warm(s, 61);
+    const s = previewRun(makeConfig({ seed, seedLabel: label, mode: HOME_MODE }));
     gameRef.current = s;
     ghostRef.current = ghostFor(loadBoard(store, partitionFor(HOME_MODE, daily)), HOME_MODE);
     setResult(s.result);
-    setEntry({ tag: 'C9A', cursor: 2 });
     setBoard(loadBoard(store, partitionFor(HOME_MODE, daily)));
     setScreen('results');
-  }, [daily, store, setScreen, setEntry]);
+  }, [daily, store, setScreen]);
 
   // --------------------------------------------------------------- main loop
   useEffect(() => {
@@ -1061,7 +1060,8 @@ export default function App() {
       if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
       if (scr === 'results') {
         const { tag, armed } = entryRef.current;
-        const action = resultsKey(e, { tag, armed, locked: savedRef.current !== null }, performance.now() - resultsAt.current > 900);
+        const locked = savedRef.current !== null || isBotRun(gameRef.current);
+        const action = resultsKey(e, { tag, armed, locked }, performance.now() - resultsAt.current > 900);
         if (action.type === 'rematch') startMatch();
         else if (action.type === 'type') setEntry({ tag: tag + action.char, cursor: tag.length + 1, dialled: false });
         else if (action.type === 'erase') setEntry({ tag: tag.slice(0, -1), cursor: tag.length - 1, dialled: false });
@@ -1198,7 +1198,9 @@ export default function App() {
   const homeLabel = challenge ? challenge.code : daily.label;
   const smokeReady = hud.smokeCd <= 0;
   const flashReady = hud.flashCd <= 0;
-  const projected = result ? projectedPosition(store, partition, result.score) : 0;
+  /** The report shows an autopilot run: no initials, no LOCK, no rank. */
+  const preview = screen === 'results' && isBotRun(gameRef.current);
+  const projected = result ? runPosition(store, partition, gameRef.current) : 0;
   const ladderSub = `${eventLabel} · ${mode === 'open' ? 'OPEN PLAY' : homeLabel}`;
   const tag = entry.tag;
   const tagHint =
@@ -1248,7 +1250,12 @@ export default function App() {
           <span className="k">SCORE</span>
           <span className="v">{formatScore(hud.score)}</span>
         </div>
-        {racing ? (
+        {preview ? (
+          <div className="cell kv pace">
+            <span className="k">AUTOPILOT</span>
+            <span className="v">PREVIEW RUN</span>
+          </div>
+        ) : racing ? (
           <div className={`cell kv pace split ${hud.split.status}`} aria-live="off">
             <span className="k">
               {hud.over ? 'FINAL' : 'GHOST'} SPLIT · {hud.rival}
@@ -1521,49 +1528,56 @@ export default function App() {
                     entries={board}
                     pending={saved === null && projected ? { position: projected, tag: `${tag}___`.slice(0, 3), score: result.score, rank: result.rank } : undefined}
                     highlight={saved === null ? projected : saved}
-                    status={saved ? `YOU ARE #${saved}` : saved === null && projected ? `PROJECTED #${projected}` : 'OUTSIDE TOP 5'}
+                    status={preview ? 'NOT RANKED' : saved ? `YOU ARE #${saved}` : saved === null && projected ? `PROJECTED #${projected}` : 'OUTSIDE TOP 5'}
                     sub={ladderSub}
                   />
-                  <div className="tagentry">
-                    <span className="k">PILOT INITIALS</span>
-                    <div className="tagrow">
-                      <div className="slots">
-                        {[0, 1, 2].map((i) => {
-                          const slot = (
-                            <button
-                              key={i}
-                              className={`slot ${i === (entry.dialled ? entry.cursor : tag.length) && saved === null ? 'cur' : ''}`}
-                              onClick={() => dial('up', i)}
-                              disabled={saved !== null}
-                              aria-label={`Initial ${i + 1}: ${tag[i] ?? 'empty'}. Press for the next character`}
-                            >
-                              {tag[i] ?? ''}
-                            </button>
-                          );
-                          // a thumb can't type: steppers dial both ways without a keyboard
-                          return touchOn ? (
-                            <div key={i} className="stepper">
-                              <button className="step" onClick={() => dial('up', i)} disabled={saved !== null} aria-label={`Initial ${i + 1}: next character`}>
-                                <ChevronUp size={16} aria-hidden />
-                              </button>
-                              {slot}
-                              <button className="step" onClick={() => dial('down', i)} disabled={saved !== null} aria-label={`Initial ${i + 1}: previous character`}>
-                                <ChevronDown size={16} aria-hidden />
-                              </button>
-                            </div>
-                          ) : (
-                            slot
-                          );
-                        })}
-                      </div>
-                      <button className="lock" onClick={saveTag} disabled={tag.length !== 3 || saved !== null}>
-                        {saved === null ? 'LOCK' : 'LOCKED'} <kbd>ENTER</kbd>
-                      </button>
+                  {preview ? (
+                    <div className="tagentry">
+                      <p className="preview-note">PREVIEW RUN · NOT SAVED TO EVENT LADDER</p>
+                      <span className="hint">THE AUTOPILOT PLAYED THIS RUN</span>
                     </div>
-                    <span className="hint" aria-live="polite">
-                      {tagHint}
-                    </span>
-                  </div>
+                  ) : (
+                    <div className="tagentry">
+                      <span className="k">PILOT INITIALS</span>
+                      <div className="tagrow">
+                        <div className="slots">
+                          {[0, 1, 2].map((i) => {
+                            const slot = (
+                              <button
+                                key={i}
+                                className={`slot ${i === (entry.dialled ? entry.cursor : tag.length) && saved === null ? 'cur' : ''}`}
+                                onClick={() => dial('up', i)}
+                                disabled={saved !== null}
+                                aria-label={`Initial ${i + 1}: ${tag[i] ?? 'empty'}. Press for the next character`}
+                              >
+                                {tag[i] ?? ''}
+                              </button>
+                            );
+                            // a thumb can't type: steppers dial both ways without a keyboard
+                            return touchOn ? (
+                              <div key={i} className="stepper">
+                                <button className="step" onClick={() => dial('up', i)} disabled={saved !== null} aria-label={`Initial ${i + 1}: next character`}>
+                                  <ChevronUp size={16} aria-hidden />
+                                </button>
+                                {slot}
+                                <button className="step" onClick={() => dial('down', i)} disabled={saved !== null} aria-label={`Initial ${i + 1}: previous character`}>
+                                  <ChevronDown size={16} aria-hidden />
+                                </button>
+                              </div>
+                            ) : (
+                              slot
+                            );
+                          })}
+                        </div>
+                        <button className="lock" onClick={saveTag} disabled={tag.length !== 3 || saved !== null}>
+                          {saved === null ? 'LOCK' : 'LOCKED'} <kbd>ENTER</kbd>
+                        </button>
+                      </div>
+                      <span className="hint" aria-live="polite">
+                        {tagHint}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
               <Telemetry timeline={result.timeline} rival={ghostRef.current} touch={touchOn} />
@@ -1657,7 +1671,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v2.7</div>
+        <div className="dev">v2.8</div>
       </footer>
     </div>
   );

@@ -153,7 +153,7 @@ A link on a booth screen or in a shared image is only useful if a fan can open i
 - **Encoder.** `qr.ts` follows ISO/IEC 18004: byte mode, versions 1–40, levels L and M, Reed-Solomon over GF(256) with polynomial `0x11D`, block interleaving, finder, timing, alignment, format and version patterns, and all eight masks scored with the four penalty rules.
 - **Level and size.** A bigger module scans from further away, so the encoder takes level M unless L allows a larger whole-pixel module in the same box. The standard link becomes V5-M at 3 px per module in the 135 px report tile and V4-L at 4 px in the 164 px card tile. If a module would be under 2 px, no code is drawn.
 - **Contrast.** Carbon on white with at least 4 quiet modules on every side, in the default and the accessibility palette.
-- **Verification.** The unit tests read challenge-link symbols (versions 1–10, every mask, both levels) back with a separate decoder that checks both format copies, requires zero Reed-Solomon syndromes in every block and checks terminator and padding. One symbol is pinned module for module to Apple's CoreImage encoder, and version capacities are checked up to V40. The suite has 173 tests.
+- **Verification.** The unit tests read challenge-link symbols (versions 1–10, every mask, both levels) back with a separate decoder that checks both format copies, requires zero Reed-Solomon syndromes in every block and checks terminator and padding. One symbol is pinned module for module to Apple's CoreImage encoder, and version capacities are checked up to V40. The suite has 187 tests.
 
 ## 9. Touch controls: from the booth QR to a phone
 
@@ -162,6 +162,8 @@ The QR code is only worth scanning if the phone that opens it can play. Before v
 **One engine, one input shape.** The thumbs produce the same `InputFrame` as the keyboard and gamepad. `engine.ts` has no touch code; the one edit is that the breacher's shield angle is now exported for smart aim. The seed therefore gives a phone the same waves, and the same inputs replay the same match, which a test checks by playing a full thumb-driven match twice.
 
 **Stick.** `v = radialDeadzone((thumb − base) / 52 px, 0.14)`, the gamepad's function with a smaller deadzone because glass has no spring drift. Magnitude ramps from 0 at the deadzone edge to 1 at 52 px and never exceeds 1. When the thumb passes the rim, the base trails it along the same line, so a reversal starts at once. At full tilt the drone moves exactly as it does with the keyboard.
+
+**Stick zone.** The stick wants the lower left, which is where ALPHA sits in landscape. A fixed percentage box covered it, so a press held on ALPHA became a stick instead of a shot. The zone is now sized from the arena's letterbox: it ends 20 px short of ALPHA's hull (the smallest phones keep a 112 px minimum, which still clears it) and covers the lower 60% of the stage.
 
 **Gestures.** A press on FIRE is *pending* until it travels 12 px (*aim*) or lasts 160 ms (*auto*). Lifted while pending, it owes one smart shot. A press in the stick zone lifted within 220 ms without travelling is an arena tap. A tapped shot is buffered for up to 0.35 s, so tapping during the 0.2 s coil cooldown doesn't lose it, while a shot blocked for longer (early in a 1.2 s suppression, say) is dropped instead of firing late.
 

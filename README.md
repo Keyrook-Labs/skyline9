@@ -8,6 +8,13 @@ You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
 
+## New in v2.8: booth hardening
+
+- **Preview runs stay off the ladder.** `?preview=results` shows an autopilot run with `PREVIEW RUN · NOT SAVED TO EVENT LADDER` where **LOCK** would be. It can't be saved, ranked or raced as the #1 ghost.
+- **ALPHA belongs to the finger.** In landscape the movement-stick zone now stops short of the ALPHA relay, so a press held there fires, and one-hand Glide flies to it.
+- **Offline booth instructions that work.** Serve `docs/` over HTTP with [one command](#offline-booth-gdc-floor-or-lan). Opening the page from disk shows a blank screen.
+- **Font licenses ship with the build.** [`THIRD_PARTY_LICENSES.txt`](THIRD_PARTY_LICENSES.txt) carries the SIL OFL 1.1 texts for Space Grotesk and JetBrains Mono and is published beside the fonts.
+
 ## New in v2.7: from the booth QR to a phone
 
 A fan who scans **SCAN CHALLENGE** now gets a game they can play at once, on the same waves.
@@ -34,7 +41,7 @@ A fan who scans **SCAN CHALLENGE** now gets a game they can play at once, on the
 
 ![Live gameplay at 1280×800 on the C9-GDC27 challenge seed, mid-match: the top bar reads GHOST SPLIT · NOV, +2,100 vs #1 in emerald; a piercing railshot crosses a Smoke Veil cloud; the Smoke Veil and Arc Flash cooldown arcs and the amber pierce pip ring the reticle; the dock shows the A11Y toggle and v2.5](docs_dev/screenshot-gameplay.png)
 
-![Match Report on seed C9-GDC27: S rank, C9X locked at #1 above NOV on the Booth Top 5, the white SCAN CHALLENGE QR tile under the stats, and the telemetry inspector at T+17s reading +650 vs #1 NOV, RELAYS 86%, COMBO ×12, with C9X's solid score curve over NOV's dashed one](docs_dev/screenshot-results.png)
+![Match Report on seed C9-GDC27: S rank, C9X locked at #1 above NOV on the Booth Top 5, the white SCAN CHALLENGE QR tile under the stats, and the telemetry inspector at T+17s reading +1,650 vs #1 NOV, RELAYS 100%, COMBO ×9, with C9X's solid score curve over NOV's dashed one](docs_dev/screenshot-results.png)
 
 ## Run it
 
@@ -42,12 +49,24 @@ A fan who scans **SCAN CHALLENGE** now gets a game they can play at once, on the
 npm install
 npm run dev          # http://localhost:5173
 npm run typecheck    # tsc --strict, no emit
-npm test             # Vitest: 173 headless engine / seed / audio / gamepad / touch / telemetry / reticle HUD / ladder / ghost split + pace / QR / accessibility / match card / booth / autopilot / CSS tests
+npm test             # Vitest: 187 headless engine / seed / audio / gamepad / touch / telemetry / reticle HUD / ladder / ghost split + pace / QR / accessibility / match card / booth / autopilot / license / CSS tests
 npm run build        # typecheck + production bundle in dist/
 npm run build:pages  # static GitHub Pages bundle in docs/ (+ docs/.nojekyll)
 ```
 
-The `docs/` bundle uses relative paths (`--base=./`), so it works from GitHub Pages, from a USB stick, or from any static file server on the booth PC.
+The `docs/` bundle uses relative paths (`--base=./`), so GitHub Pages or any static file server can host it.
+
+### Offline booth (GDC floor or LAN)
+
+Copy `docs/` to the booth PC (a USB stick is fine for that) and serve it. From the folder that holds `docs/`:
+
+```bash
+python3 -m http.server 8080 -d docs    # then open http://localhost:8080/?booth=1&event=GDC+2027
+```
+
+`npx serve docs` does the same where Python isn't installed. Install it while online (`npm i -g serve`), because `npx` downloads it on first use. Don't double-click `docs/index.html`: Chrome blocks ES modules on `file://`, so the screen stays blank.
+
+The cabinet needs no internet. Its QR codes point at the public HTTPS build (`https://keyrook-labs.github.io/skyline9/`), so a phone on mobile data can join at once.
 
 URL hooks for booth setup, screenshots, demos and QA:
 
@@ -59,7 +78,7 @@ URL hooks for booth setup, screenshots, demos and QA:
 | `?cb=1` | [Accessibility mode](#accessibility-mode): colorblind palette, shape-coded hostiles, bold reticle and reduced motion. It is remembered in this browser until the `A11Y` toggle turns it off. |
 | `?event=GDC+2027` | Sets the booth event label shown in the attract subtitle and on the match result card, and keys the local ladder. Upper-cased, limited to letters, digits, space and `' . - # / + & :`, cut to 24 characters. Defaults to `SKY’S THE LIMIT 2026`. |
 | `?warm=30` | Fast-forwards the attract-mode demo bot by 30 simulated seconds before the first frame. |
-| `?preview=results` | Plays a full match on the Daily Seed (or the `?seed=` code) with the bot and opens the Match Report card. |
+| `?preview=results` | Plays a full match on the Daily Seed (or the `?seed=` code) with the autopilot and opens the Match Report. The run is a preview: no **LOCK**, no rank, never saved to the ladder or raced as a ghost. |
 | `?qa` | Exposes a read-only `window.__SKYLINE9_QA__()` state probe (screen, timer, seed and spawn schedule, player, hostiles, stats, audio state) for headless browser QA. It never writes to the simulation. |
 
 ## Controls
@@ -94,7 +113,7 @@ On the Match Report, `R` rematches at once. While initials are part-typed, `R` i
 
 The thumb deck appears when the primary pointer is a finger (`(pointer: coarse)`), after any touch on a hybrid laptop (the next mouse or key press hides it again), or with `?touch=1`. A mouse-and-keyboard desktop never sees it.
 
-- **Stick.** It anchors where your thumb lands in the lower left and follows if you drag past its 52 px travel, so reversing is immediate. It produces the same deadzoned, unit-capped `(moveX, moveY)` as a gamepad stick, so the engine can't tell the devices apart. A quick tap in that zone counts as an arena tap.
+- **Stick.** It anchors where your thumb lands in the lower left and follows if you drag past its 52 px travel, so reversing is immediate. In landscape its zone stops short of the ALPHA relay, so a press on ALPHA or the arena above it goes to the arena. It produces the same deadzoned, unit-capped `(moveX, moveY)` as a gamepad stick, so the engine can't tell the devices apart. A quick tap in that zone counts as an arena tap.
 - **FIRE.** A tap shoots at the *smart target*: a sniper that is mid-lock (on you first, then on a relay), otherwise the nearest hostile you can damage. Walls and smoke hide hostiles from it, except the veil you are standing in, and a shield that would deflect the bolt is skipped while anything else is in sight. Hold to auto-fire, or drag to aim by hand. The reticle rests on the smart target, so you see where a tap will go.
 - **Arena.** Tap to shoot that spot; a hostile within a thumb's width snaps. Hold to keep firing.
 - **SMOKE and FLASH.** If your other thumb is aiming, they go where it points. Otherwise SMOKE breaks the most urgent sniper lock, and FLASH turns to a channeling jammer, then a shielded breacher, then a locking sniper, then the nearest hostile.
@@ -166,7 +185,7 @@ Add `?seed=C9-GDC27` to the URL and every screen opened with that link plays the
 
 The Match Report shows a `SCAN CHALLENGE` tile, and the downloaded card carries the same link bottom right. A phone camera opens it on the same waves under the same event label, with [touch controls](#touch-controls). Ladders are saved per browser, so the booth's Top 5 and its ghost stay on the cabinet and the phone starts its own.
 
-A cabinet running from a USB stick, `localhost` or a LAN address points the code at the public build (`https://keyrook-labs.github.io/skyline9/`), because a phone can't reach those. **COPY CHALLENGE LINK** still copies the cabinet's own address.
+A cabinet served from `localhost` or a LAN address, as in the [offline booth](#offline-booth-gdc-floor-or-lan) setup, points the code at the public build (`https://keyrook-labs.github.io/skyline9/`), because a phone can't reach those. **COPY CHALLENGE LINK** still copies the cabinet's own address.
 
 `qr.ts` encodes UTF-8 byte mode in versions 1–40 with Reed-Solomon over GF(256), scores all eight masks with the standard penalty rules and keeps the 4-module quiet zone. It uses error correction level M, and drops to L only when that buys a bigger module: the standard link is V5-M at 3 px per module on screen and V4-L at 4 px on the card. Both tiles stay dark on white in accessibility mode.
 
@@ -189,7 +208,7 @@ Press `C`, click `A11Y` in the dock, or open the game with `?cb=1`. The choice i
 
 The report shows score, rank, relays held, sniper locks broken with smoke, breachers cracked with flash, jams cut, peak combo, accuracy and time.
 
-**Local event ladder.** The Top 5 runs for this event and seed, saved in this browser's `localStorage`. Your run is previewed in its slot while you type, then **LOCK** saves it, along with its 1 Hz score trace (up to 61 integers) for the ghost split. Only real runs appear; unclaimed rows read `OPEN SLOT`.
+**Local event ladder.** The Top 5 runs for this event and seed, saved in this browser's `localStorage`. Your run is previewed in its slot while you type, then **LOCK** saves it, along with its 1 Hz score trace (up to 61 integers) for the ghost split. Only runs a person played appear: the attract demo and `?preview=results` can't be saved. Unclaimed rows read `OPEN SLOT`.
 
 Under the stats sits the **60-second Match Telemetry** sparkline. The engine records one sample per second (`t`, weakest and mean relay integrity, combo, peak multiplier that second, and the tactical events that happened that second), from `t = 0` to `t = 60`, or to the exact breach time on an early loss. The sparkline plots mean relay integrity in cyan (weakest relay as a faint cyan line), the stepped combo multiplier in amber, act boundaries at 20 s and 45 s, and small ticks in a reserved top band for Smoke Lock Breaks (mint), Flash Cracks (white), Jam Cuts (blue) and Breaches (full-height crimson). The trace is pure engine data, so the same seed and inputs give the same chart, and a test checks that the tick counts match the match stats exactly.
 
@@ -226,12 +245,12 @@ src/
     a11y.ts         ?cb=1 flag, saved accessibility choice, reduced-motion shake damping
     gamepad.ts      Pure Gamepad API mapping: radial deadzone, buttons, edge detection, aim fallback
     touch.ts        Pure thumb controls: activation, floating stick, tap / hold / drag, smart aim and ability aim
-    booth.ts        ?booth=1 flag, drop-in keys, Match Report key rules, D-pad initials
+    booth.ts        ?booth=1 flag, drop-in keys, Match Report key rules, D-pad initials, preview runs and the only path onto the ladder
     renderer.ts     DPR-scaled Canvas 2D: cached blueprint layer, telegraphs, reticle arcs, act stingers, particles, minimap
     audio.ts        WebAudio synth (gesture-gated, mutable): railshot, smoke hiss, flash sweep, lock hum, combo and lock-break escalation, act brass, heartbeat
     matchCard.ts    Result card: data model → layout → canvas paint, PNG export, Copy Result text
     leaderboard.ts  localStorage Top 5 per event + seed, ?event= sanitizer
-    engine.test.ts  173 Vitest tests
+    engine.test.ts  187 Vitest tests
   App.tsx           44 px telemetry bar, canvas stage, attract overlay, Match Report, 36 px ability dock
   TouchDeck.tsx     The thumb deck overlay (pointer events → touch.ts state)
   styles.css        Cabinet chrome (palette tokens, hairlines, square corners) and the .is-touch phone layouts
@@ -250,9 +269,10 @@ Runtime dependencies: `react`, `react-dom`, `lucide-react` (a few small UI icons
 - [`docs_dev/METHODOLOGY.md`](docs_dev/METHODOLOGY.md): design rationale, determinism, occlusion math, game feel
 - [`docs_dev/DEMO_SCRIPT.md`](docs_dev/DEMO_SCRIPT.md): beat sheet for a demo video under 3 minutes
 - [`docs_dev/DEVPOST_SUBMISSION.md`](docs_dev/DEVPOST_SUBMISSION.md): ready-to-paste Devpost fields
-- [`docs_dev/JETBRAINS_AI_WORKFLOW.md`](docs_dev/JETBRAINS_AI_WORKFLOW.md): JetBrains run configurations, Junie guidelines, and space for the entrant's own IDE notes
+- [`docs_dev/JETBRAINS_AI_WORKFLOW.md`](docs_dev/JETBRAINS_AI_WORKFLOW.md): JetBrains run configurations, Junie guidelines and traceable verification loops
+- [`THIRD_PARTY_LICENSES.txt`](THIRD_PARTY_LICENSES.txt): SIL OFL 1.1 texts for the bundled fonts
 - `.idea/runConfigurations/` (**Dev Server**, **Run Tests**, **Build Pages**) and `.junie/guidelines.md`: open the folder in WebStorm or IntelliJ IDEA and run them from the Run widget
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Code: MIT, see [LICENSE](LICENSE). The bundled Space Grotesk and JetBrains Mono fonts are under the SIL Open Font License 1.1: see [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt), which also ships with the game as `docs/THIRD_PARTY_LICENSES.txt`.

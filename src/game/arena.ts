@@ -7,6 +7,12 @@ import type { Rect, RelayId, Smoke, Vec } from './types';
 
 export const WORLD = { w: 1280, h: 720 } as const;
 
+/** How the 16:9 world letterboxes into a `w` × `h` box: CSS px per world unit and the top-left offset. */
+export function fitArena(w: number, h: number): { k: number; ox: number; oy: number } {
+  const k = Math.min(w / WORLD.w, h / WORLD.h);
+  return { k, ox: (w - WORLD.w * k) / 2, oy: (h - WORLD.h * k) / 2 };
+}
+
 export const RELAY_RADIUS = 26;
 
 export const RELAYS: ReadonlyArray<{ id: RelayId; pos: Vec }> = [

@@ -1,6 +1,6 @@
-# Demo video beat sheet (target 2:52, hard cap 3:00)
+# Demo video beat sheet (target 2:54, hard cap 3:00)
 
-Recording setup: 1280×800 browser window or fullscreen (`F`), with SFX on. Capture system audio. Turn on cursor highlighting only for the controls segment. For the phone beat, mirror the phone into the recording (QuickTime → New Movie Recording picks up an iPhone over USB) or film it in hand, held in landscape.
+Recording setup: 1280×800 browser window or fullscreen (`F`), with SFX on. Capture system audio. Turn on cursor highlighting only for the controls segment. For the phone beat, mirror the phone into the recording (QuickTime → New Movie Recording picks up an iPhone over USB) or film it in hand, held in landscape. Film the ending over a player's shoulder, so the cabinet screen, the phone and the line are in frame together.
 
 | Time | Picture | Voice-over (approx.) |
 | --- | --- | --- |
@@ -12,12 +12,12 @@ Recording setup: 1280×800 browser window or fullscreen (`F`), with SFX on. Capt
 | 1:02–1:20 | A Shield Breacher deflects a shot (DEFLECT). Press E: SHIELD CRACKED, then a 2X crit kills it. A jammer tether gets cut with JAM CUT. | "Breachers shrug off shots from the front. Arc Flash cracks the shield and exposes them for double damage. The same flash cuts an EMP Jammer's drain." |
 | 1:20–1:32 | Grab an Overclock Core: +500 and Overdrive. Reach ×3 and the piercing railshot drops two hostiles at once, with a hit-stop freeze. | "Overclock Cores refresh both cooldowns. At ×3 the railshot pierces, and a multi-kill freezes the frame for 35 milliseconds." |
 | 1:32–1:42 | Clutch Overtime: red timer, crimson vignette, heartbeat audio. Survive to 00.0. | "The last 15 seconds are Clutch Overtime. The heartbeat starts at ten." |
-| 1:42–1:58 | Match Report: rank, verdict, locks broken and breachers cracked. Type `C9X`, press Enter: the run locks onto the Booth Top 5. Click **DOWNLOAD CARD (.PNG)** and show the 1200×675 card with its QR. Point a phone camera at **SCAN CHALLENGE**. | "Your whole minute on one screen. Lock your initials onto the event ladder. Then scan the code, or post the card." |
-| 1:58–2:16 | The phone: the same seed and event open with **TAP TO DROP IN**. Tap. The left thumb steers, a FIRE tap drops the nearest hostile, a drag on FIRE sweeps a lane, and **SMOKE** breaks a sniper lock (LOCK BROKEN). | "Your phone plays the same sixty seconds, no app and no install. Thumb stick to move, tap to fire at whatever's locking you, drag to aim, and one button smokes the beam." |
-| 2:16–2:30 | Back on the cabinet, press `R`. The top bar now reads `GHOST SPLIT · C9X`: hold on it as it climbs `+` in emerald, then slips `−` in amber. Cut to the report and drag along the dashed `#1` curve to the second the strip changes colour. | "Now you're racing the booth's number one, second by second, on the same waves. Green, you're ahead. Amber, you're behind. Afterwards you can find the exact second it happened." |
-| 2:30–2:40 | `Esc`, then `C`: the palette turns sky blue and vermillion, the legend and hostiles change to triangle, diamond, pentagon and hexagon, and the reticle thickens. Play a few seconds, then press `C` again. | "One key switches the cabinet to a colorblind-safe Okabe-Ito palette, shape-coded hostiles and reduced motion." |
-| 2:40–2:46 | On a booth-mode cabinet, finish a run and walk away. After 20 s it returns to the live autopilot with the new ladder entry (speed this part up). | "Booth mode goes back to the live demo on its own, so staff never have to touch it." |
-| 2:46–2:52 | WebStorm: click the **Run Tests** run configuration, 173 passed, plus a frame of the architecture diagram. | "The engine is deterministic and headless, with 173 tests. Built for Sky's The Limit." |
+| 1:42–1:56 | Match Report: rank, verdict, locks broken and breachers cracked. Type `C9X`, press Enter: the run locks onto the Booth Top 5. Click **DOWNLOAD CARD (.PNG)** and show the 1200×675 card with its QR. | "Your whole minute on one screen. Lock your initials onto the event ladder, and take the card with you." |
+| 1:56–2:04 | `Esc`, then `C`: the palette turns sky blue and vermillion, the legend and hostiles change to triangle, diamond, pentagon and hexagon, and the reticle thickens. Press `C` again. | "One key switches to a colorblind-safe Okabe-Ito palette, shape-coded hostiles and reduced motion." |
+| 2:04–2:10 | On a booth-mode cabinet, finish a run and walk away. After 20 s it returns to the live autopilot with the new ladder entry (speed this part up). | "Walk away, and booth mode goes back to the live demo on its own." |
+| 2:10–2:18 | WebStorm: click the **Run Tests** run configuration, 187 passed, then a frame of the architecture diagram. | "Underneath: a deterministic engine and 187 tests. The demo bot can never post a booth score." |
+| 2:18–2:36 | **The handoff.** At the booth, C9X's Match Report is on the big screen. The next fan in line raises a phone to **SCAN CHALLENGE**, gets **TAP TO DROP IN** and plays in landscape: left thumb steering, FIRE tapping, then a finger held on ALPHA to clear the rusher on it. | "Picture the GDC floor. The next fan in line scans the screen and is playing the same sixty seconds before they reach the cabinet. No app, no install, thumbs on the glass." |
+| 2:36–2:54 | **The race.** Another player presses `R` on the cabinet. The top bar reads `GHOST SPLIT · C9X`: hold on it as it climbs `+` in emerald, then slips `−` in amber, with the line watching. End on `FINAL SPLIT`, then the title card with the play URL. | "And on the big screen, the next pilot is racing C9X second by second. Green, ahead. Amber, behind. SKYLINE 9: come beat the ghost at the Cloud9 booth." |
 
 ## Shot checklist
 
@@ -33,9 +33,8 @@ Recording setup: 1280×800 browser window or fullscreen (`F`), with SFX on. Capt
 - [ ] The downloaded 1200×675 card, opened full screen
 - [ ] Copy Result pasted as text, and its link reopened in a second window on the same waves
 - [ ] `R` instant rematch
-- [ ] Ghost split ahead (emerald) and behind (amber) on a rematch against a locked #1
-- [ ] A phone scanning **SCAN CHALLENGE** and opening the same seed
-- [ ] On the phone: stick movement, a FIRE tap kill, a FIRE drag and SMOKE breaking a lock
-- [ ] Report scrub over the dashed `#1` curve, showing the second the lead flips
 - [ ] `C` accessibility mode: shape-coded hostiles, bold reticle, sky blue against vermillion
 - [ ] Kiosk auto-return in booth mode
+- [ ] Ending, handoff: a fan's phone scanning **SCAN CHALLENGE** off the cabinet and opening the same seed
+- [ ] On the phone: stick movement, a FIRE tap kill, a press held on ALPHA and SMOKE breaking a lock
+- [ ] Ending, race: ghost split ahead (emerald) and behind (amber) against the locked #1, then `FINAL SPLIT`

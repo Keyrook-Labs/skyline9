@@ -3,7 +3,16 @@
  * FLASH on the right. It only turns pointer events into `TouchPads`; the math
  * lives in game/touch.ts and the App builds the InputFrame.
  */
-import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode, type RefObject } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as RPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { TUNING } from './game/engine';
 import {
   HOLD_MS,
@@ -14,6 +23,7 @@ import {
   pressDown,
   pressMove,
   stickVector,
+  stickZone,
   trailBase,
   type Press,
   type TouchPads,
@@ -87,6 +97,19 @@ export default function TouchDeck({ pads, hud, onThumb, onArenaTap }: Props) {
   const [shown, setShown] = useState<{ base: Vec; thumb: Vec } | null>(null);
   /** FIRE drag offset in the button's 64-unit box. */
   const [knob, setKnob] = useState<Vec | null>(null);
+  const deck = useRef<HTMLDivElement>(null);
+  const [zone, setZone] = useState<{ width: number; height: number } | null>(null);
+
+  // the deck covers the stage, so its box is the arena's: size the landscape stick zone from it
+  useLayoutEffect(() => {
+    const el = deck.current;
+    if (!el) return;
+    const fit = () => setZone(stickZone(el.clientWidth, el.clientHeight));
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(
     () => () => {
@@ -169,7 +192,16 @@ export default function TouchDeck({ pads, hud, onThumb, onArenaTap }: Props) {
   const travel = shown ? { x: shown.thumb.x - shown.base.x, y: shown.thumb.y - shown.base.y } : { x: 0, y: 0 };
 
   return (
-    <div className="deck" onPointerDown={stop} onPointerMove={stopDrag} onPointerUp={stop} onPointerCancel={stop} onContextMenu={(e) => e.preventDefault()}>
+    <div
+      ref={deck}
+      className="deck"
+      style={zone ? ({ '--stick-w': `${zone.width}px`, '--stick-h': `${zone.height}px` } as CSSProperties) : undefined}
+      onPointerDown={stop}
+      onPointerMove={stopDrag}
+      onPointerUp={stop}
+      onPointerCancel={stop}
+      onContextMenu={(e) => e.preventDefault()}
+    >
       <div
         className="tz-move"
         onPointerDown={stickDown}

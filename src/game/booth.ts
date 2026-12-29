@@ -1,7 +1,12 @@
 /**
  * Booth cabinet rules: the `?booth=1` flag, which keys drop a player in, what a
- * key does on the Match Report, and D-pad arcade initials. Pure and DOM-free.
+ * key does on the Match Report, D-pad arcade initials, and which runs may reach
+ * the event ladder. Pure and DOM-free.
  */
+import { botInput, simulate } from './engine';
+import { scoreTrace } from './ghost';
+import { projectedPosition, saveEntry, type BoardEntry, type KeyValueStore } from './leaderboard';
+import type { GameConfig, GameState } from './types';
 
 /** `?booth=1`: the unattended cabinet. Broadcast attract layout plus Kiosk Mode. */
 export const boothFlag = (search: string): boolean => new URLSearchParams(search).get('booth') === '1';
@@ -83,4 +88,48 @@ export function dialInitials(tag: string, cursor: number, move: DialMove): { tag
   const from = at < tag.length ? INITIAL_GLYPHS.indexOf(tag[at]) : -1;
   const next = from < 0 ? 'A' : INITIAL_GLYPHS[(from + (move === 'up' ? 1 : -1) + n) % n];
   return { tag: tag.slice(0, at) + next + tag.slice(at + 1), cursor: at };
+}
+
+// ---------------------------------------------------------------- bot runs
+
+/** `?preview=results`: open the Match Report on an autopilot run, for screenshots, demos and QA. */
+export const previewFlag = (search: string): boolean => new URLSearchParams(search).get('preview') === 'results';
+
+const previews = new WeakSet<GameState>();
+
+/** A whole match played by the autopilot. It stays marked as a preview for as long as it exists. */
+export function previewRun(config: GameConfig): GameState {
+  const run = simulate(config, botInput);
+  previews.add(run);
+  return run;
+}
+
+/** True for a run the autopilot played: a preview, or the attract demo. */
+export const isBotRun = (run: GameState): boolean => previews.has(run) || run.config.mode === 'attract';
+
+/** Where the run on the report would land (1-based, 0 = off the board). A bot run never ranks. */
+export const runPosition = (store: KeyValueStore, partition: string, run: GameState): number =>
+  run.result && !isBotRun(run) ? projectedPosition(store, partition, run.result.score) : 0;
+
+/**
+ * Lock a finished run onto the event ladder, the only way the cabinet saves one. Returns null,
+ * without touching storage, for a bot run or a run that isn't over.
+ */
+export function lockRun(
+  store: KeyValueStore,
+  run: GameState,
+  { tag, partition, at }: Pick<BoardEntry, 'tag' | 'partition' | 'at'>,
+): { board: BoardEntry[]; position: number } | null {
+  const r = run.result;
+  if (!r || isBotRun(run)) return null;
+  return saveEntry(store, {
+    tag,
+    score: r.score,
+    rank: r.rank,
+    partition,
+    peakCombo: r.stats.peakCombo,
+    accuracy: r.accuracy,
+    at,
+    trace: scoreTrace(r.timeline),
+  });
 }

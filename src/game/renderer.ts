@@ -10,6 +10,7 @@ import {
   SPAWN_POINTS,
   WALLS,
   WORLD,
+  fitArena,
   raycast,
 } from './arena';
 import { shakeAmplitude } from './a11y';
@@ -229,9 +230,10 @@ export class Renderer {
     this.dpr = dpr;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
-    this.k = Math.min(w / WORLD.w, h / WORLD.h);
-    this.ox = (w - WORLD.w * this.k) / 2;
-    this.oy = (h - WORLD.h * this.k) / 2;
+    const fit = fitArena(w, h);
+    this.k = fit.k;
+    this.ox = fit.ox;
+    this.oy = fit.oy;
     this.staticLayer = this.buildStatic();
     this.wallLayer = this.buildWalls();
   }
