@@ -8,11 +8,11 @@
 | --- | --- | --- | --- |
 | 1 | [`?seed=C9-GDC27&event=GDC+2027`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027) | Press any key. `WASD` moves, click fires, `Space` smokes, `E` flashes. | A 60-second relay defence, then a Match Report with rank, telemetry and a challenge QR. |
 | 2 | Same tab | Type `C9X`, `Enter`, then `R`. | **The `#1 C9X` ghost drone** flies your first run beside you, with a live `+ / −  vs #1` split. `H` hides and shows it. (If another run already leads this seed, you race that one.) |
-| 3 | [`?screen=spectator&demo=1`](https://keyrook-labs.github.io/skyline9/?screen=spectator&demo=1) | Nothing. | **The overhead Crowd Broadcast Wall**, mid-fight: score and clock, ghost pace bar, three relay pillars, play-by-play, Top 5 and a phone QR. |
-| 4 | [`?screen=ops`](https://keyrook-labs.github.io/skyline9/?screen=ops) | Type a seed, **Push live**. | **Booth Staff Ops:** event and seed control, Top-5 CSV export, two-click ladder reset, launch and copy links. |
-| 5 | [`?touch=1`](https://keyrook-labs.github.io/skyline9/?touch=1) | Or scan a Match Report's QR with a phone. | The dual-thumb deck: movement stick, **FIRE**, **SMOKE**, **FLASH**. |
-| 6 | Any game or wall tab | Press `C`. | Okabe-Ito colorblind palette. In the game, hostiles also become shape-coded and motion is reduced. |
-| 7 | [`?preview=results&seed=C9-GDC27`](https://keyrook-labs.github.io/skyline9/?preview=results&seed=C9-GDC27) | Nothing. | The Match Report and its QR on an autopilot run, which is never saved or ranked. |
+| 3 | [`?screen=spectator&demo=duel`](https://keyrook-labs.github.io/skyline9/?screen=spectator&demo=duel) | Nothing. | **2-Player Booth Duel on the Overhead Crowd Wall:** `C9B` racing `C9A`'s real 10 Hz ghost live on the exact same seed, with Duel scoreboard pill, live split bar, play-by-play, Top 5, and QR. |
+| 4 | [`?preview=duel`](https://keyrook-labs.github.io/skyline9/?preview=duel) | Nothing. | **2P Duel Verdict Match Report:** head-to-head P1 vs P2 final score, winning margin banner, and 60-second telemetry pace comparison. |
+| 5 | [`?screen=ops`](https://keyrook-labs.github.io/skyline9/?screen=ops) | Click **START 2P BOOTH DUEL** or push a new seed. | **Booth Staff Ops:** remote 2P Duel launch, event/seed control, Top-5 CSV export, two-click ladder reset, and launch/copy links. |
+| 6 | [`?touch=1`](https://keyrook-labs.github.io/skyline9/?touch=1) | Or scan a Match Report's QR with a phone. | The dual-thumb deck: movement stick, **FIRE**, **SMOKE**, **FLASH**. |
+| 7 | Any game or wall tab | Press `C`. | Okabe-Ito colorblind palette. In the game, hostiles also become shape-coded and motion is reduced. |
 
 ## See the wall follow you live (one minute)
 

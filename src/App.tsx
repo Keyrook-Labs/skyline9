@@ -42,6 +42,19 @@ import {
 } from './game/boothSync';
 import { challengeSeed, challengeUrl, scanUrl } from './game/challenge';
 import {
+  createDuel,
+  duelFlag,
+  duelPreviewFlag,
+  duelVerdict,
+  finishP1,
+  finishP2,
+  renameP1,
+  renameP2,
+  startP2,
+  toDuelBroadcast,
+  type DuelState,
+} from './game/duel';
+import {
   ACT_NAMES,
   DT,
   MODE_NAMES,
@@ -52,6 +65,7 @@ import {
   isPiercing,
   makeConfig,
   paceTarget,
+  simulate,
   step,
 } from './game/engine';
 import { BOARD_SIZE, browserStore, clearPartition, loadBoard, type BoardEntry } from './game/leaderboard';
@@ -139,7 +153,7 @@ interface Hud {
   over: boolean;
 }
 
-function snapshot(s: GameState, ghost: Ghost | null = null): Hud {
+function snapshot(s: GameState, ghost: Ghost | null = null, rivalLabel = '#1'): Hud {
   let lock = 0;
   for (const e of s.enemies) if (e.kind === 'sniper' && e.lockTarget === 'player') lock = Math.max(lock, e.lock);
   return {
@@ -156,7 +170,7 @@ function snapshot(s: GameState, ghost: Ghost | null = null): Hud {
     suppressed: s.player.suppressed > 0,
     pierce: isPiercing(s),
     lockOnYou: lock,
-    split: liveSplit(s, ghost?.trace),
+    split: liveSplit(s, ghost?.trace, rivalLabel),
     rival: ghost?.tag ?? null,
     drone: !!ghost?.pose,
     over: s.phase === 'over',
@@ -580,6 +594,8 @@ export default function App() {
 
   const [screen, setScreenState] = useState<Screen>('attract');
   const screenRef = useRef<Screen>('attract');
+  const [duel, setDuelState] = useState<DuelState | null>(null);
+  const duelRef = useRef<DuelState | null>(null);
   const [mode, setModeState] = useState<PlayMode>(() => homeModeFor(bootConfig));
   const modeRef = useRef<PlayMode>(homeModeFor(bootConfig));
   const [sfx, setSfx] = useState(true);
@@ -638,6 +654,10 @@ export default function App() {
     screenRef.current = s;
     setScreenState(s);
   }, []);
+  const setDuel = useCallback((d: DuelState | null) => {
+    duelRef.current = d;
+    setDuelState(d);
+  }, []);
   const setEntry = useCallback((patch: Partial<Entry>) => {
     entryRef.current = { ...entryRef.current, ...patch };
     setEntryState(entryRef.current);
@@ -691,11 +711,15 @@ export default function App() {
     savedRef.current = locked.position;
     setSaved(locked.position);
     showBoard(locked.board);
-  }, [daily, store, showBoard]);
+    const curDuel = duelRef.current;
+    if (curDuel?.stage === 'handoff') setDuel(renameP1(curDuel, t));
+    else if (curDuel?.stage === 'decided') setDuel(renameP2(curDuel, t));
+  }, [daily, store, showBoard, setDuel]);
 
   const goAttract = useCallback(() => {
     if (entryRef.current.dialled) saveTag();
     applyPending();
+    setDuel(null);
     feedRef.current.items.length = 0;
     gameRef.current = attractGame(daily.seed);
     ghostRef.current = null;
@@ -709,40 +733,92 @@ export default function App() {
     window.clearTimeout(copyTimer.current);
     setCopied(null);
     setScreen('attract');
-  }, [daily, store, setScreen, saveTag, applyPending, showBoard]);
+  }, [daily, store, setScreen, setDuel, saveTag, applyPending, showBoard]);
+
+  const launchPlayState = useCallback(
+    (m: PlayMode, seed: number, label: string, ghost: Ghost | null, feedText: string, feedTone: 'chalk' | 'amber' = 'chalk', rivalLabel = '#1') => {
+      gameRef.current = createGame(makeConfig({ seed, seedLabel: label, mode: m }));
+      const ladder = loadBoard(store, partitionFor(m, daily, configRef.current));
+      showBoard(ladder);
+      ghostRef.current = ghost;
+      feedRef.current.items.length = 0;
+      pushFeed(feedRef.current, 0, feedText, feedTone);
+      setHud(snapshot(gameRef.current, ghost, rivalLabel));
+      rendererRef.current?.clearFx();
+      const inp = input.current;
+      inp.keys.clear();
+      inp.fireMouse = false;
+      inp.smokeQueued = false;
+      inp.flashQueued = false;
+      pads.current = idlePads();
+      inp.touchDir = { x: 0, y: -1 };
+      if (touchOnRef.current) inp.lastDevice = 'touch';
+      audioRef.current.unlock();
+      audioRef.current.start();
+      setResult(null);
+      setEntry(BLANK_ENTRY);
+      savedRef.current = null;
+      setSaved(null);
+      window.clearTimeout(copyTimer.current);
+      setCopied(null);
+      lastActivity.current = performance.now();
+      setScreen('playing');
+    },
+    [daily, store, setScreen, setEntry, showBoard],
+  );
+
+  const startDuel = useCallback(
+    (p1Tag?: string, p2Tag?: string) => {
+      if (entryRef.current.dialled) saveTag();
+      applyPending();
+      const m = homeModeFor(configRef.current);
+      setMode(m);
+      const { seed, label } = runFor(m, daily, configRef.current);
+      const next = createDuel({ mode: m, seed, seedLabel: label, p1Tag, p2Tag });
+      setDuel(next);
+      setGhostOn(true);
+      const ladder = loadBoard(store, partitionFor(m, daily, configRef.current));
+      launchPlayState(m, seed, label, ghostFor(ladder, m), `2P DUEL · ${next.p1Tag} SETTING PACE`, 'amber', '#1');
+    },
+    [daily, store, saveTag, applyPending, setMode, setDuel, setGhostOn, launchPlayState],
+  );
+
+  const startDuelP2 = useCallback(() => {
+    const cur = duelRef.current;
+    if (!cur || cur.stage !== 'handoff') return;
+    if (entryRef.current.dialled) saveTag();
+    const updated = startP2(duelRef.current ?? cur);
+    setDuel(updated);
+    setGhostOn(true);
+    launchPlayState(
+      updated.mode,
+      updated.seed,
+      updated.seedLabel,
+      updated.p1Ghost,
+      `2P DUEL · ${updated.p2Tag} VS ${updated.p1Tag} GHOST`,
+      'amber',
+      updated.p1Tag,
+    );
+  }, [saveTag, setDuel, setGhostOn, launchPlayState]);
 
   const startMatch = useCallback(() => {
+    const curDuel = duelRef.current;
+    if (curDuel?.stage === 'handoff') {
+      startDuelP2();
+      return;
+    }
+    if (curDuel?.stage === 'decided') {
+      startDuel(curDuel.p1Tag, curDuel.p2Tag);
+      return;
+    }
     if (entryRef.current.dialled) saveTag();
     applyPending();
+    setDuel(null);
     const m = modeRef.current;
     const { seed, label } = runFor(m, daily, configRef.current);
-    gameRef.current = createGame(makeConfig({ seed, seedLabel: label, mode: m }));
     const ladder = loadBoard(store, partitionFor(m, daily, configRef.current));
-    showBoard(ladder);
-    ghostRef.current = ghostFor(ladder, m);
-    feedRef.current.items.length = 0;
-    pushFeed(feedRef.current, 0, `DROP IN · ${label}`, 'chalk');
-    setHud(snapshot(gameRef.current, ghostRef.current));
-    rendererRef.current?.clearFx();
-    const inp = input.current;
-    inp.keys.clear();
-    inp.fireMouse = false;
-    inp.smokeQueued = false;
-    inp.flashQueued = false;
-    pads.current = idlePads();
-    inp.touchDir = { x: 0, y: -1 };
-    if (touchOnRef.current) inp.lastDevice = 'touch';
-    audioRef.current.unlock();
-    audioRef.current.start();
-    setResult(null);
-    setEntry(BLANK_ENTRY);
-    savedRef.current = null;
-    setSaved(null);
-    window.clearTimeout(copyTimer.current);
-    setCopied(null);
-    lastActivity.current = performance.now();
-    setScreen('playing');
-  }, [daily, store, setScreen, saveTag, setEntry, applyPending, showBoard]);
+    launchPlayState(m, seed, label, ghostFor(ladder, m), `DROP IN · ${label}`, 'chalk', '#1');
+  }, [daily, store, saveTag, applyPending, setDuel, launchPlayState, startDuelP2, startDuel]);
 
   /** D-pad moves act on the cursor; a tap on a slot passes that slot's index. */
   const dial = useCallback(
@@ -880,8 +956,31 @@ export default function App() {
     };
   }, []);
 
-  // ?preview=results: the report on an autopilot run. It is shown, never saved or ranked (see lockRun).
+  // ?preview=results or ?preview=duel: preview reports on autopilot runs (never saved or ranked).
   useEffect(() => {
+    if (duelPreviewFlag(window.location.search)) {
+      const home = homeModeFor(configRef.current);
+      const { seed, label } = runFor(home, daily, configRef.current);
+      const cfg = makeConfig({ seed, seedLabel: label, mode: home });
+      const p1Run = simulate(cfg, (st) => {
+        const inp = botInput(st);
+        if (st.t >= 20 && st.t < 45 && st.t % 2 < 1.1) inp.fire = false;
+        return inp;
+      });
+      const p2Run = previewRun(cfg);
+      const d = finishP2(startP2(finishP1(createDuel({ mode: home, seed, seedLabel: label, p1Tag: 'C9A', p2Tag: 'C9B' }), p1Run, 'C9A')), p2Run, 'C9B');
+      setDuel(d);
+      gameRef.current = p2Run;
+      ghostRef.current = d.p1Ghost;
+      setResult(p2Run.result);
+      showBoard(loadBoard(store, partitionFor(home, daily, configRef.current)));
+      setScreen('results');
+      return;
+    }
+    if (duelFlag(window.location.search)) {
+      startDuel();
+      return;
+    }
     if (!previewFlag(window.location.search)) return;
     const home = homeModeFor(configRef.current);
     const { seed, label } = runFor(home, daily, configRef.current);
@@ -892,7 +991,7 @@ export default function App() {
     setResult(s.result);
     showBoard(ladder);
     setScreen('results');
-  }, [daily, store, setScreen, showBoard]);
+  }, [daily, store, setScreen, setDuel, showBoard, startDuel]);
 
   // Booth Broadcast OS: feed the Spectator Wall and take Staff Ops commands, all inside this browser.
   useEffect(() => {
@@ -902,7 +1001,7 @@ export default function App() {
     let seq = 0;
     const publish = (force = false) => {
       const screen = screenRef.current;
-      const changes = [screen, modeRef.current, gameRef.current, gameRef.current.act, feedRef.current.nextId, savedRef.current, boardRef.current, configRef.current, pendingRef.current];
+      const changes = [screen, modeRef.current, gameRef.current, gameRef.current.act, feedRef.current.nextId, savedRef.current, boardRef.current, configRef.current, pendingRef.current, duelRef.current];
       const every = force ? 0 : screen === 'results' ? HEARTBEAT_MS : SNAPSHOT_MS;
       if (!due(performance.now(), changes, every)) return;
       link.post({
@@ -921,6 +1020,7 @@ export default function App() {
           feed: feedRef.current.items,
           autopilot: isBotRun(gameRef.current),
           paused: document.visibilityState === 'hidden',
+          duel: toDuelBroadcast(duelRef.current),
         }),
       });
     };
@@ -932,6 +1032,8 @@ export default function App() {
           goAttract();
           setMode(homeModeFor(configRef.current));
           setGhostOn(true);
+        } else if (action.do === 'startDuel') {
+          startDuel(action.p1Tag, action.p2Tag);
         } else if (action.do === 'clear') {
           clearPartition(store, action.partition);
           showBoard(loadBoard(store, partitionFor(modeRef.current, daily, configRef.current)));
@@ -955,7 +1057,7 @@ export default function App() {
       bye();
       link.close();
     };
-  }, [daily, store, applyConfig, goAttract, setMode, setGhostOn, showBoard]);
+  }, [daily, store, applyConfig, goAttract, setMode, setGhostOn, showBoard, startDuel]);
 
   // --------------------------------------------------------------- main loop
   useEffect(() => {
@@ -1083,6 +1185,9 @@ export default function App() {
             gameRef.current = attractGame(daily.seed);
             renderer.clearFx();
           } else {
+            const curDuel = duelRef.current;
+            if (curDuel?.stage === 'p1_live') setDuel(finishP1(curDuel, s));
+            else if (curDuel?.stage === 'p2_live') setDuel(finishP2(curDuel, s));
             setResult(s.result);
             resultsAt.current = performance.now();
             lastActivity.current = performance.now();
@@ -1118,7 +1223,8 @@ export default function App() {
         ghost: ghostOnRef.current ? ghostRef.current : null,
       });
       frames += 1;
-      if (frames % 3 === 0) setHud(snapshot(gameRef.current, ghostRef.current));
+      const duelLabel = duelRef.current?.stage === 'p2_live' || duelRef.current?.stage === 'decided' ? duelRef.current.p1Tag : '#1';
+      if (frames % 3 === 0) setHud(snapshot(gameRef.current, ghostRef.current, duelLabel));
       publishRef.current();
       if (kioskRef.current && scr !== 'attract') {
         const idle = now - lastActivity.current;
@@ -1138,7 +1244,7 @@ export default function App() {
       ro.disconnect();
       rendererRef.current = null;
     };
-  }, [daily, store, goAttract, setMode, setScreen, startMatch, saveTag, dial, setGhostOn, showBoard]);
+  }, [daily, store, goAttract, setMode, setScreen, setDuel, startMatch, saveTag, dial, setGhostOn, showBoard]);
 
   // ---------------------------------------------------------------- keyboard
   useEffect(() => {
@@ -1288,7 +1394,14 @@ export default function App() {
   const attract = screen === 'attract';
   const clutch = hud.remaining <= 10 && screen === 'playing';
   const seedText = attract ? 'AUTOPILOT DEMO' : gameRef.current.config.seedLabel;
-  const seedKind = attract ? 'ATTRACT' : MODE_NAMES[gameRef.current.config.mode];
+  const seedKind = attract
+    ? 'ATTRACT'
+    : duel
+      ? duel.stage === 'p1_live' || duel.stage === 'handoff'
+        ? `DUEL · ${duel.p1Tag}`
+        : `DUEL · ${duel.p2Tag}`
+      : MODE_NAMES[gameRef.current.config.mode];
+  const verdict = duel ? duelVerdict(duel) : null;
   const homeMode = homeModeFor(config);
   const homeLabel = config.seed ?? daily.label;
   const smokeReady = hud.smokeCd <= 0;
@@ -1456,6 +1569,10 @@ export default function App() {
                   <span className="k">OPEN PLAY</span>
                   <span className="v">RANDOM WAVES</span>
                 </button>
+                <button className="duel-start" onClick={() => startDuel()} title="2-Player Pass-and-Play Booth Duel on the exact same seed">
+                  <span className="k">2P BOOTH DUEL</span>
+                  <span className="v">P1 VS P2 GHOST</span>
+                </button>
                 {!touchOn && (
                   <span className="hint">
                     <kbd>N</kbd> SWITCH
@@ -1595,7 +1712,7 @@ export default function App() {
           >
             <div className="card">
               <div className="card-h">
-                <span>MATCH REPORT</span>
+                <span>{duel ? '2P BOOTH DUEL' : 'MATCH REPORT'}</span>
                 <span className="dim">
                   {MODE_NAMES[result.mode]} {result.seedLabel}
                 </span>
@@ -1604,6 +1721,24 @@ export default function App() {
                   {result.survived ? (result.perfectHold ? 'ZERO-BREACH PERFECT HOLD' : 'CLUTCH SURVIVED') : 'RELAY NETWORK OVERRUN'}
                 </span>
               </div>
+              {duel?.stage === 'handoff' && duel.p1 && (
+                <div className="duel-banner handoff" role="status">
+                  <span className="db-k">DUEL HANDOFF · SAME SEED</span>
+                  <b>
+                    {duel.p1Tag} SET {formatScore(duel.p1.score)} ({duel.p1.rank})
+                  </b>
+                  <span>PASS CONTROLS TO {duel.p2Tag} · RACE {duel.p1Tag}’S 10 HZ GHOST LIVE</span>
+                </div>
+              )}
+              {duel?.stage === 'decided' && duel.p1 && duel.p2 && verdict && (
+                <div className={`duel-banner decided ${verdict.winner}`} role="status">
+                  <span className="db-k">2P DUEL VERDICT</span>
+                  <b>{verdict.headline}</b>
+                  <span>
+                    {duel.p1Tag} {formatScore(duel.p1.score)} ({duel.p1.rank}) vs {duel.p2Tag} {formatScore(duel.p2.score)} ({duel.p2.rank}) · {verdict.detail}
+                  </span>
+                </div>
+              )}
               <div className="card-b">
                 <div className="col-rank">
                   <div className={`rank tone-${rankTone(result.rank)}`}>
@@ -1713,8 +1848,18 @@ export default function App() {
                     {copied?.what === 'link' && copied.ok && <Check size={13} aria-hidden />}
                     <span aria-live="polite">{copied?.what === 'link' ? (copied.ok ? 'COPIED' : 'COPY FAILED') : 'COPY CHALLENGE LINK'}</span>
                   </button>
+                  {duel && (
+                    <button onClick={goAttract} title="Exit 2-Player Booth Duel">
+                      EXIT DUEL
+                    </button>
+                  )}
                   <button className="primary" onClick={startMatch}>
-                    REMATCH <kbd>R</kbd>
+                    {duel?.stage === 'handoff'
+                      ? `LAUNCH ${duel.p2Tag} VS ${duel.p1Tag} GHOST`
+                      : duel?.stage === 'decided'
+                        ? 'NEW 2P DUEL'
+                        : 'REMATCH'}{' '}
+                    <kbd>R</kbd>
                   </button>
                 </div>
               </div>
@@ -1787,7 +1932,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v3.0</div>
+        <div className="dev">v3.1</div>
       </footer>
     </div>
   );

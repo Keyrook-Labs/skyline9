@@ -46,7 +46,9 @@ const FEED_LINES = 6;
 const SCREEN_LABEL: Record<BoothScreen, string> = { attract: 'ATTRACT', playing: 'NOW PLAYING', results: 'MATCH REPORT' };
 
 const params = new URLSearchParams(window.location.search);
-const demoPinned = params.get('demo') === '1';
+const demoParam = params.get('demo');
+const demoPinned = demoParam === '1' || demoParam === 'duel';
+const demoMode: 'solo' | 'duel' = demoParam === 'duel' ? 'duel' : 'solo';
 const warm = params.has('warm') ? Math.min(55, Math.max(0, Number(params.get('warm')) || 0)) : DEMO_WARM;
 
 interface View {
@@ -101,7 +103,7 @@ export default function SpectatorWall() {
         return;
       }
       if (!demoPinned && !heard && (now - born < TUNE_MS || now - liveAt < REJOIN_MS)) return;
-      demo ??= createDemo(config, daily, loadBoard(store, partitionFor(homeModeFor(config), daily, config)), warm);
+      demo ??= createDemo(config, daily, loadBoard(store, partitionFor(homeModeFor(config), daily, config)), warm, demoMode);
       setView({ snapshot: demoSnapshot(demo), live: false, kioskHeard: heard, standIn: demo.standIn });
     };
 
@@ -193,13 +195,25 @@ export default function SpectatorWall() {
         <div className="wall-seed">
           SEED <b>{s.seed}</b>
         </div>
+        {s.duel && (
+          <div className={`wall-duel ${s.duel.stage}`}>
+            <b>2P DUEL</b>
+            <span>
+              {s.duel.p1Tag} {s.duel.p1Score !== null ? formatScore(s.duel.p1Score) : 'LIVE'}
+              {' vs '}
+              {s.duel.p2Tag} {s.duel.p2Score !== null ? formatScore(s.duel.p2Score) : s.duel.stage === 'p2_live' ? 'LIVE' : 'WAIT'}
+            </span>
+          </div>
+        )}
         <div className={`wall-status ${live ? 'live' : 'demo'}`} role="status">
           <i aria-hidden />
           <span>
             {live
               ? `LIVE KIOSK · ${SCREEN_LABEL[s.screen]}${s.paused && s.screen === 'playing' ? ' · PAUSED' : ''}`
               : demoPinned
-                ? 'AUTOPILOT DEMO'
+                ? demoMode === 'duel'
+                  ? '2P DUEL DEMO'
+                  : 'AUTOPILOT DEMO'
                 : `AUTOPILOT DEMO · ${view.kioskHeard ? 'KIOSK IN BACKGROUND' : 'WAITING FOR KIOSK'}`}
           </span>
           {demoPinned && view.kioskHeard && <a href={screenUrl(window.location.href, 'spectator', s.config)}>KIOSK ONLINE · GO LIVE ▸</a>}

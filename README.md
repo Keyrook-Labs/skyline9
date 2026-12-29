@@ -1,6 +1,6 @@
 # SKYLINE 9 // RELAY OVERRIDE
 
-> **Play Now (60fps Browser Arcade, 0 login):** **[https://keyrook-labs.github.io/skyline9/](https://keyrook-labs.github.io/skyline9/)** · **Custom Booth Label:** [`?event=GDC+2027`](https://keyrook-labs.github.io/skyline9/?event=GDC+2027) · **Head-to-Head:** [`?seed=C9-GDC27`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027) · **Booth cabinet:** [`?booth=1`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027&booth=1) · **On a phone:** scan the Match Report's QR and play with your thumbs · **Overhead wall:** [`?screen=spectator&demo=1`](https://keyrook-labs.github.io/skyline9/?screen=spectator&demo=1) · **Staff console:** [`?screen=ops`](https://keyrook-labs.github.io/skyline9/?screen=ops)
+> **Play Now (60fps Browser Arcade, 0 login):** **[https://keyrook-labs.github.io/skyline9/](https://keyrook-labs.github.io/skyline9/)** · **2P Booth Duel:** [`?duel=1`](https://keyrook-labs.github.io/skyline9/?duel=1) · **Duel Verdict Preview:** [`?preview=duel`](https://keyrook-labs.github.io/skyline9/?preview=duel) · **Overhead Wall:** [`?screen=spectator&demo=duel`](https://keyrook-labs.github.io/skyline9/?screen=spectator&demo=duel) · **Staff Console:** [`?screen=ops`](https://keyrook-labs.github.io/skyline9/?screen=ops) · **Booth Cabinet:** [`?booth=1`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027&booth=1)
 
 **Judging?** [`JUDGE.md`](JUDGE.md) is the 30-second path. [`AI_SHOWCASE.md`](AI_SHOWCASE.md) is the AI workflow story.
 
@@ -11,6 +11,16 @@ You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`
 **Race the champion's ghost.** Take the #1 spot and your drone keeps flying: the **Live Visual Ghost Drone Replay** shows the next player on the same event and seed a translucent holographic drone in the arena, flying the path you flew, while the top bar tracks who is ahead. The **Cabinet-to-Phone QR handoff** then puts the same waves on their phone.
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
+
+## New in v3.1: 2-Player Pass-and-Play Booth Duel
+
+Two fans walk up to the Cloud9 GDC booth together and race each other head-to-head on the **exact same deterministic seed**.
+
+- **P1 sets the ghost, P2 races P1 live.** Click **2P BOOTH DUEL** on the attract screen (or launch from `?screen=ops` / `?duel=1`). Player 1 plays 60 seconds; their real 1 Hz score trace and 10 Hz flight pose become Player 2's holographic wireframe drone in the arena with a live `vs P01` pace split.
+- **Broadcast-synced Duel Verdict.** When Player 2 finishes, a Head-to-Head Duel Verdict banner announces the winner and exact margin on both the kiosk Match Report (`?preview=duel` for instant judge inspection) and the overhead Crowd Broadcast Wall (`?screen=spectator&demo=duel` for a 1-tab live Jumbotron duel demo).
+- **Staff Ops control.** Booth Staff (`?screen=ops`) can trigger `START 2P BOOTH DUEL` remotely over `BroadcastChannel('skyline9.booth.v1')` with zero Wi-Fi required.
+
+![SKYLINE 9 v3.1.0 2-Player Booth Duel on the Overhead Crowd Broadcast Wall (?screen=spectator&demo=duel): live C9A vs C9B head-to-head score pill, real-time duel pace split against P1's ghost, play-by-play feed, and QR handoff](docs_dev/screenshot-duel.png)
 
 ## New in v3.0: Booth Broadcast OS
 
@@ -73,7 +83,7 @@ A fan who scans **SCAN CHALLENGE** now gets a game they can play at once, on the
 npm install
 npm run dev          # http://localhost:5173
 npm run typecheck    # tsc --strict, no emit
-npm test             # Vitest: 242 headless engine / seed / audio / gamepad / touch / telemetry / reticle HUD / ladder / ghost drone + split + pace / QR / accessibility / match card / booth / autopilot / booth broadcast / license / CSS tests
+npm test             # Vitest: 247 headless engine / seed / audio / gamepad / touch / telemetry / reticle HUD / ladder / ghost drone + split + pace / QR / accessibility / match card / booth / autopilot / booth broadcast / 2P duel / license / CSS tests
 npm run build        # typecheck + production bundle in dist/
 npm run build:pages  # static GitHub Pages bundle in docs/ (+ docs/.nojekyll)
 ```

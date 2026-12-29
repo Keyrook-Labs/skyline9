@@ -11,6 +11,7 @@
 import { RELAYS } from './arena';
 import { challengePartition, challengeUrl, runCode, sanitizeSeedCode, scanUrl } from './challenge';
 import { ACT_NAMES, formatPoints, paceTarget, rankFor } from './engine';
+import { cleanDuelTag, DEFAULT_P1_TAG, DEFAULT_P2_TAG, parseDuelBroadcast, type DuelBroadcast } from './duel';
 import { liveSplit, type Ghost, type SplitStatus } from './ghost';
 import {
   BOARD_SIZE,
@@ -105,10 +106,11 @@ export function configUrl(pageUrl: string, config: BoothConfig): string {
 }
 
 /** A Spectator Wall or Ops link for this booth's event and seed. */
-export function screenUrl(pageUrl: string, screen: BoothScreenName, config: BoothConfig, { demo = false } = {}): string {
+export function screenUrl(pageUrl: string, screen: BoothScreenName, config: BoothConfig, { demo = false }: { demo?: boolean | 'duel' } = {}): string {
   const url = new URL(challengeUrl(pageUrl, config.seed, linkEventFor(config.event)));
   url.searchParams.set('screen', screen);
-  if (demo) url.searchParams.set('demo', '1');
+  if (demo === 'duel') url.searchParams.set('demo', 'duel');
+  else if (demo) url.searchParams.set('demo', '1');
   return url.toString();
 }
 
@@ -224,6 +226,8 @@ export interface BoothSnapshot {
   feed: FeedItem[];
   ladder: LadderRow[];
   result: { rank: Rank; survived: boolean; headline: string } | null;
+  /** Present when the kiosk is running a 2-Player Pass-and-Play Booth Duel. */
+  duel?: DuelBroadcast | null;
 }
 
 export interface SnapshotInput {
@@ -238,6 +242,7 @@ export interface SnapshotInput {
   feed: readonly FeedItem[];
   autopilot: boolean;
   paused?: boolean;
+  duel?: DuelBroadcast | null;
 }
 
 export function boothSnapshot(i: SnapshotInput): BoothSnapshot {
@@ -246,7 +251,9 @@ export function boothSnapshot(i: SnapshotInput): BoothSnapshot {
   const home = homeSeed(i.config, i.daily);
   // the attract demo races nobody, and offers the booth's seed rather than its own
   const ghost = attract ? null : i.ghost;
-  const split = liveSplit(s, ghost?.trace);
+  const duel = attract ? null : (i.duel ?? null);
+  const rivalLabel = duel?.stage === 'p2_live' || duel?.stage === 'decided' ? duel.p1Tag : '#1';
+  const split = liveSplit(s, ghost?.trace, rivalLabel);
   const ghostScore = ghost?.trace[ghost.trace.length - 1] ?? 0;
   const top = i.ladder[0];
   const result = i.screen === 'results' ? s.result : null;
@@ -276,6 +283,7 @@ export function boothSnapshot(i: SnapshotInput): BoothSnapshot {
     feed: i.feed.map((f) => ({ ...f })),
     ladder: i.ladder.slice(0, BOARD_SIZE).map(({ tag, score, rank }) => ({ tag, score, rank })),
     result: result && { rank: result.rank, survived: result.survived, headline: headlineFor(result) },
+    ...(duel ? { duel: { ...duel } } : {}),
   };
 }
 
@@ -288,6 +296,7 @@ export type BoothMessage =
   | { type: 'BYE'; from: string }
   | { type: 'SET_CONFIG'; from: string; config: BoothConfig }
   | { type: 'TRIGGER_ATTRACT'; from: string }
+  | { type: 'START_DUEL'; from: string; p1Tag?: string; p2Tag?: string }
   | { type: 'CLEAR_LADDER'; from: string; partition: string };
 
 type Obj = Record<string, unknown>;
@@ -349,6 +358,11 @@ function parseSnapshot(v: unknown): BoothSnapshot | null {
   if (!isNum(v.timeLeft) || !isNum(v.score) || !isNum(v.combo) || !isNum(v.multiplier)) return null;
   if (!isText(v.eventLabel, 24) || !isText(v.seed, 24) || !isText(v.seedCode, 16)) return null;
   if (!isOneOf(split.status, SPLITS) || !isNum(split.delta) || !isText(split.text, 40)) return null;
+  let duel: DuelBroadcast | null | undefined;
+  if (v.duel !== undefined && v.duel !== null) {
+    duel = parseDuelBroadcast(v.duel);
+    if (!duel) return null;
+  }
   return {
     config: normalizeConfig(v.config.event, v.config.seed),
     pending: v.pending,
@@ -370,6 +384,7 @@ function parseSnapshot(v: unknown): BoothSnapshot | null {
     feed,
     ladder,
     result,
+    ...(duel ? { duel } : {}),
   };
 }
 
@@ -382,6 +397,13 @@ export function parseBoothMessage(raw: unknown): BoothMessage | null {
     case 'BYE':
     case 'TRIGGER_ATTRACT':
       return { type: raw.type, from };
+    case 'START_DUEL':
+      return {
+        type: 'START_DUEL',
+        from,
+        p1Tag: cleanDuelTag(raw.p1Tag, DEFAULT_P1_TAG),
+        p2Tag: cleanDuelTag(raw.p2Tag, DEFAULT_P2_TAG),
+      };
     case 'SET_CONFIG':
       return isObj(raw.config) ? { type: 'SET_CONFIG', from, config: normalizeConfig(raw.config.event, raw.config.seed) } : null;
     case 'CLEAR_LADDER':
@@ -529,6 +551,7 @@ export type KioskAction =
   | { do: 'apply'; config: BoothConfig }
   | { do: 'defer'; config: BoothConfig | null }
   | { do: 'attract' }
+  | { do: 'startDuel'; p1Tag: string; p2Tag: string }
   | { do: 'clear'; partition: string }
   | { do: 'publish' };
 
@@ -547,6 +570,8 @@ export function kioskActions(msg: BoothMessage, screen: BoothScreen, config: Boo
     }
     case 'TRIGGER_ATTRACT':
       return [{ do: 'attract' }, { do: 'publish' }];
+    case 'START_DUEL':
+      return [{ do: 'startDuel', p1Tag: cleanDuelTag(msg.p1Tag, DEFAULT_P1_TAG), p2Tag: cleanDuelTag(msg.p2Tag, DEFAULT_P2_TAG) }, { do: 'publish' }];
     case 'CLEAR_LADDER':
       return [{ do: 'clear', partition: msg.partition }, { do: 'publish' }];
     default:
@@ -603,6 +628,42 @@ export interface SplitBar {
 
 /** The wall's ghost pace bar: the live split, else the champion to beat, else rank pace. */
 export function splitBar(s: BoothSnapshot): SplitBar {
+  const duel = s.duel;
+  if (duel) {
+    if (duel.stage === 'handoff' && duel.p1Score !== null) {
+      return {
+        tone: 'champion',
+        headline: `${duel.p1Tag} SET ${formatPoints(duel.p1Score)}`,
+        detail: `2P BOOTH DUEL · HAND CONTROLS TO ${duel.p2Tag} TO RACE ${duel.p1Tag} GHOST`,
+        fill: 1,
+        diverging: false,
+      };
+    }
+    if (duel.stage === 'decided' && duel.p1Score !== null && duel.p2Score !== null) {
+      const tone = duel.winner === 'p2' ? 'ahead' : duel.winner === 'p1' ? 'behind' : 'tied';
+      const head =
+        duel.winner === 'tie'
+          ? `DEAD HEAT · ${formatPoints(duel.p1Score)} EACH`
+          : `${duel.winner === 'p2' ? duel.p2Tag : duel.p1Tag} WINS BY +${formatPoints(duel.margin)}`;
+      return {
+        tone,
+        headline: head,
+        detail: `2P BOOTH DUEL FINAL · ${duel.p1Tag} ${formatPoints(duel.p1Score)} VS ${duel.p2Tag} ${formatPoints(duel.p2Score)}`,
+        fill: duel.winner === 'tie' ? 0 : Math.sign(duel.p2Score - duel.p1Score) * Math.sqrt(Math.min(1, duel.margin / SPLIT_FULL)),
+        diverging: true,
+      };
+    }
+    if (duel.stage === 'p2_live' && duel.p1Score !== null && s.ghostSplit.status !== 'no-trace') {
+      const { status, delta, text } = s.ghostSplit;
+      return {
+        tone: status,
+        headline: text,
+        detail: `2P BOOTH DUEL · ${duel.p2Tag} RACING ${duel.p1Tag} GHOST (${formatPoints(duel.p1Score)})`,
+        fill: Math.sign(delta) * Math.sqrt(Math.min(1, Math.abs(delta) / SPLIT_FULL)),
+        diverging: true,
+      };
+    }
+  }
   const leader = s.ghostLeader;
   if (s.screen === 'attract')
     return {
@@ -637,6 +698,16 @@ export type RelayTone = 'ok' | 'warn' | 'crit' | 'down';
 export const relayTone = (r: RelayState): RelayTone => (r.breached ? 'down' : r.integrity <= 30 ? 'crit' : r.integrity <= 60 ? 'warn' : 'ok');
 
 export function scoreCaption(s: BoothSnapshot): string {
+  if (s.duel) {
+    if (s.duel.stage === 'p1_live') return `2P DUEL · ${s.duel.p1Tag} SETTING THE PACE`;
+    if (s.duel.stage === 'handoff') return `2P DUEL · ${s.duel.p1Tag} FINAL · PASS TO ${s.duel.p2Tag}`;
+    if (s.duel.stage === 'p2_live') return `2P DUEL · ${s.duel.p2Tag} VS ${s.duel.p1Tag} GHOST`;
+    if (s.duel.stage === 'decided') {
+      return s.duel.winner === 'tie'
+        ? '2P DUEL FINAL · DEAD HEAT'
+        : `2P DUEL FINAL · ${s.duel.winner === 'p2' ? s.duel.p2Tag : s.duel.p1Tag} WINS`;
+    }
+  }
   if (s.screen === 'attract') return 'AUTOPILOT \u00b7 STEP UP & PLAY';
   if (s.screen === 'results') {
     const what = s.autopilot ? 'AUTOPILOT RUN' : 'FINAL SCORE';

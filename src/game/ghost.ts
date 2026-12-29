@@ -41,13 +41,13 @@ export interface Split {
 }
 
 /** The split at whole second `second`. A trace that ended early holds its final score. */
-export function splitDelta(trace: ReadonlyArray<number> | null | undefined, second: number, score: number): Split {
+export function splitDelta(trace: ReadonlyArray<number> | null | undefined, second: number, score: number, rivalLabel = '#1'): Split {
   if (!trace?.length) return { status: 'no-trace', delta: 0, text: 'RANK PACE' };
   const at = Math.max(0, Math.min(trace.length - 1, Math.floor(second + 1e-6)));
   const delta = Math.round(score) - trace[at];
   const status: SplitStatus = delta > 0 ? 'ahead' : delta < 0 ? 'behind' : 'tied';
   const sign = delta > 0 ? '+' : delta < 0 ? '\u2212' : '\u00b1';
-  return { status, delta, text: `${sign}${formatPoints(Math.abs(delta))} vs #1` };
+  return { status, delta, text: `${sign}${formatPoints(Math.abs(delta))} vs ${rivalLabel}` };
 }
 
 /**
@@ -55,9 +55,9 @@ export function splitDelta(trace: ReadonlyArray<number> | null | undefined, seco
  * second, so an identical replay shows ±0 throughout. A finished run is read at
  * second 60: final score against final score.
  */
-export function liveSplit(s: GameState, trace: ReadonlyArray<number> | null | undefined): Split {
+export function liveSplit(s: GameState, trace: ReadonlyArray<number> | null | undefined, rivalLabel = '#1'): Split {
   const sample = s.telemetry[s.telemetry.length - 1];
-  return splitDelta(trace, s.phase === 'over' ? TRACE_MAX - 1 : sample.t, sample.score);
+  return splitDelta(trace, s.phase === 'over' ? TRACE_MAX - 1 : sample.t, sample.score, rivalLabel);
 }
 
 export interface Ghost {

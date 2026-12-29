@@ -1075,6 +1075,20 @@ html:has(.cab.is-touch) body { overscroll-behavior: none; }
 /* jam cuts get Okabe-Ito orange, apart from the sky-blue lock-break tick */
 .is-a11y .tl-tick.tick-jamCut { fill: #e69f00; }
 .is-a11y .tl-key.tick-jamCut::before { background: #e69f00; }
+/* 2P Booth Duel styles */
+.modes button.duel-start { border-color: var(--amber); background: rgba(var(--amber-rgb), 0.12); }
+.modes button.duel-start .k { color: var(--amber); }
+.modes button.duel-start:hover { border-color: var(--chalk); background: rgba(var(--amber-rgb), 0.2); }
+.duel-banner { display: flex; align-items: center; gap: 14px; padding: 7px 18px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em; white-space: nowrap; overflow: hidden; }
+.duel-banner.handoff { background: rgba(var(--amber-rgb), 0.14); border-bottom-color: var(--amber); }
+.duel-banner.handoff .db-k { color: var(--amber); font-weight: 800; }
+.duel-banner.decided { background: rgba(var(--mint-rgb), 0.14); border-bottom-color: var(--mint); }
+.duel-banner.decided .db-k { color: var(--mint); font-weight: 800; }
+.duel-banner.decided.p1 { background: rgba(var(--blue-rgb), 0.16); border-bottom-color: var(--blue); }
+.duel-banner.decided.p1 .db-k { color: var(--blue); }
+.duel-banner b { font-size: 12px; color: var(--chalk); }
+.duel-banner span:last-child { margin-left: auto; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+
 /* reduced motion: every blink holds steady */
 .is-a11y *,
 .is-a11y *::before { animation: none !important; transition: none !important; }

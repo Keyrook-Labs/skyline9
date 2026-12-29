@@ -137,6 +137,12 @@ export default function OpsConsole() {
     linkRef.current?.post({ type: 'TRIGGER_ATTRACT', from: fromRef.current });
   };
 
+  const startBoothDuel = () => {
+    arm(null);
+    linkRef.current?.post({ type: 'START_DUEL', from: fromRef.current, p1Tag: 'P01', p2Tag: 'P02' });
+    setNotice('2P DUEL LAUNCHED ON KIOSK');
+  };
+
   const resetLadder = () => {
     if (armed !== 'reset') return arm('reset');
     arm(null);
@@ -275,26 +281,43 @@ export default function OpsConsole() {
                   </li>
                 ))}
               </ul>
+              {snapshot.duel && (
+                <div className="ops-duel-bar" role="status">
+                  <b>2P DUEL · {snapshot.duel.stage.toUpperCase()}</b>
+                  <span>
+                    {snapshot.duel.p1Tag} {snapshot.duel.p1Score !== null ? formatScore(snapshot.duel.p1Score) : 'LIVE'} vs {snapshot.duel.p2Tag}{' '}
+                    {snapshot.duel.p2Score !== null ? formatScore(snapshot.duel.p2Score) : snapshot.duel.stage === 'p2_live' ? 'LIVE' : 'WAIT'}
+                  </span>
+                </div>
+              )}
             </>
           ) : (
             <p className="ops-empty">Open a kiosk in this browser and it appears here. The Spectator Wall follows it on its own.</p>
           )}
-          <button className={armed === 'attract' ? 'danger' : ''} onClick={sendToAttract} disabled={!snapshot}>
-            {armed === 'attract' ? 'CLICK AGAIN · ENDS THE PLAYER’S RUN' : 'SEND KIOSK TO ATTRACT'}
-          </button>
+          <div className="ops-kiosk-actions">
+            <button className="primary" onClick={startBoothDuel} disabled={!snapshot}>
+              START 2P BOOTH DUEL
+            </button>
+            <button className={armed === 'attract' ? 'danger' : ''} onClick={sendToAttract} disabled={!snapshot}>
+              {armed === 'attract' ? 'CLICK AGAIN · ENDS THE PLAYER’S RUN' : 'SEND KIOSK TO ATTRACT'}
+            </button>
+          </div>
         </section>
 
         <section className="panel" aria-labelledby="ops-launch">
           <h2 id="ops-launch">LAUNCH &amp; SHARE</h2>
-          <div className="ops-launch">
+          <div className="ops-launch ops-launch-4">
             <a className="btn" href={kioskUrl(href, config)} target="_blank" rel="noopener">
               OPEN KIOSK ↗
             </a>
             <a className="btn" href={screenUrl(href, 'spectator', config)} target="_blank" rel="noopener">
-              OPEN SPECTATOR WALL ↗
+              SPECTATOR WALL ↗
             </a>
             <a className="btn" href={screenUrl(href, 'spectator', config, { demo: true })} target="_blank" rel="noopener">
-              SPECTATOR DEMO ↗
+              SOLO DEMO ↗
+            </a>
+            <a className="btn duel-btn" href={screenUrl(href, 'spectator', config, { demo: 'duel' })} target="_blank" rel="noopener">
+              2P DUEL DEMO ↗
             </a>
           </div>
           {links.map(([name, url]) => (

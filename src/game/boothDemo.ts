@@ -6,6 +6,7 @@
  */
 import { boothSnapshot, emptyFeed, homeModeFor, homeSeed, pushFeed, recordFeed, type BoothConfig, type BoothSnapshot, type Feed } from './boothSync';
 import { challengeSeed } from './challenge';
+import { createDuel, finishP1, finishP2, startP2, toDuelBroadcast, type DuelState } from './duel';
 import { DT, botInput, createGame, makeConfig, simulate, step } from './engine';
 import { ghostFor, scoreTrace, type Ghost } from './ghost';
 import { sortEntries, type BoardEntry } from './leaderboard';
@@ -52,12 +53,18 @@ export interface Demo {
   feed: Feed;
   acc: number;
   held: number;
+  duel: DuelState | null;
 }
 
 function dropIn(demo: Demo): void {
   demo.game = createGame(demo.match);
   demo.feed.items.length = 0;
-  pushFeed(demo.feed, 0, `DROP IN \u00b7 ${demo.match.seedLabel}`, 'chalk');
+  if (demo.duel) {
+    demo.duel = { ...demo.duel, stage: 'p2_live', p2: null };
+    pushFeed(demo.feed, 0, `2P DUEL · ${demo.duel.p2Tag} VS ${demo.duel.p1Tag}`, 'amber');
+  } else {
+    pushFeed(demo.feed, 0, `DROP IN \u00b7 ${demo.match.seedLabel}`, 'chalk');
+  }
   demo.acc = 0;
   demo.held = 0;
 }
@@ -65,16 +72,32 @@ function dropIn(demo: Demo): void {
 function tick(demo: Demo): void {
   step(demo.game, demoPilot(demo.game));
   recordFeed(demo.feed, demo.game.events, demo.game.t);
+  if (demo.game.phase === 'over' && demo.duel && demo.duel.stage === 'p2_live') {
+    demo.duel = finishP2(demo.duel, demo.game, demo.duel.p2Tag);
+  }
 }
 
 /** `booth` is this browser's real ladder for the seed; it replaces the stand-ins when it has runs. */
-export function createDemo(config: BoothConfig, daily: DailySeed, booth: BoardEntry[], warm = DEMO_WARM): Demo {
+export function createDemo(
+  config: BoothConfig,
+  daily: DailySeed,
+  booth: BoardEntry[],
+  warm = DEMO_WARM,
+  demoMode: 'solo' | 'duel' = 'solo',
+): Demo {
   const mode = homeModeFor(config);
   const home = homeSeed(config, daily);
   const match = makeConfig({ seed: challengeSeed(config.seed)?.seed ?? daily.seed, seedLabel: home.label, mode });
   const standIn = booth.length === 0;
   const ladder = standIn ? demoLadder(match, 'DEMO') : booth;
-  const demo: Demo = { config, daily, match, game: createGame(match), ghost: ghostFor(ladder, mode), ladder, standIn, feed: emptyFeed(), acc: 0, held: 0 };
+  let duel: DuelState | null = null;
+  let ghost = ghostFor(ladder, mode);
+  if (demoMode === 'duel') {
+    const p1Run = simulate(match, DEMO_FIELD[1]);
+    duel = startP2(finishP1(createDuel({ mode, seed: match.seed, seedLabel: match.seedLabel, p1Tag: 'C9A', p2Tag: 'C9B' }), p1Run, 'C9A'));
+    ghost = duel.p1Ghost;
+  }
+  const demo: Demo = { config, daily, match, game: createGame(match), ghost, ladder, standIn, feed: emptyFeed(), acc: 0, held: 0, duel };
   dropIn(demo);
   for (let i = 0; i < Math.round(warm / DT) && demo.game.phase === 'playing'; i++) tick(demo);
   return demo;
@@ -106,5 +129,6 @@ export function demoSnapshot(demo: Demo): BoothSnapshot {
     ladder: demo.ladder,
     feed: demo.feed.items,
     autopilot: true,
+    duel: toDuelBroadcast(demo.duel),
   });
 }
