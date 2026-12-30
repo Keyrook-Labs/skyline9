@@ -4,7 +4,7 @@
 
 **Judging?** [`JUDGE.md`](JUDGE.md) is the 30-second path. [`AI_SHOWCASE.md`](AI_SHOWCASE.md) is the AI workflow story.
 
-**Version 3.5.0 · Wave 17**
+**Version 3.9.0 · Wave 21 (`287/287` Vitest PASS · `0` bytes diff on `src/game/engine.ts`)**
 
 A 60-second top-down tactical reflex arcade game built for a **Cloud9 fan booth** at GDC or an esports LAN. Entry for the Cloud9 x JetBrains *Sky's The Limit* Hackathon 2026, Category 3 (Event Mini Game).
 
@@ -13,6 +13,15 @@ You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`
 **Race the champion's ghost.** Take the #1 spot and your drone keeps flying: the **Live Visual Ghost Drone Replay** shows the next player on the same event and seed a translucent holographic drone in the arena, flying the path you flew, while the top bar tracks who is ahead. The **Cabinet-to-Phone QR handoff** then puts the same waves on their phone.
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
+
+## What's new in v3.7.0–v3.9.0 · JetBrains Junie MCP Server, Booth Suite Launcher & Match Report Micro-Meters
+
+- **Native JetBrains Junie MCP Server (`.junie/mcp/mcp.json` → `scripts/skyline9-mcp.mjs`).** Zero-dependency JSON-RPC 2.0 stdio MCP server exposing `skyline9_simulate_seed`, `skyline9_verify_qr`, and `skyline9_cup_bracket` directly inside WebStorm / Rider / JetBrains Junie while preserving **`0` bytes diff on `src/game/engine.ts`**.
+- **1-Click Booth Suite Launcher & Match Report Tactical Micro-Meters.** Instant `2P GHOST DUEL`, `4-FAN CUP OPS ↗`, and `CROWD WALL ↗` launchers right on the Attract screen and Match Report header, plus calibrated visual gauges (`RELAYS HELD` 3-segment bar, `PEAK COMBO`, `ACCURACY`, `TIME`) at `1280×800`.
+
+![SKYLINE 9 v3.7+ Attract screen with 1-click Booth Suite launcher (2P GHOST DUEL, 4-FAN CUP OPS, CROWD WALL) cleanly positioned above the tactical minimap at 1280×800](docs_dev/screenshot-attract.png)
+
+![SKYLINE 9 v3.8.0 Match Report displaying S+ Booth Rank, 1-click Booth Suite header, calibrated Relays/Combo/Accuracy/Time micro-meters, Peak Clutch Highlights, 60s Match Telemetry, and Challenge QR](docs_dev/screenshot-results.png)
 
 ## What's new in v3.5.0 · Mini-Cup Recap Export & Champion Souvenir Card
 

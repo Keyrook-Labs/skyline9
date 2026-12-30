@@ -11,7 +11,7 @@ This case study is our entry for the **$1,000 Best AI-Powered Workflow Story** b
 | JetBrains Tool | Committed Evidence in Repo | Role in SKYLINE 9 |
 | --- | --- | --- |
 | **WebStorm / IntelliJ IDEA** | [`.idea/runConfigurations/`](.idea/runConfigurations/) (`Dev_Server`, `Run_Tests`, `Build_Pages`) + [`.idea/inspectionProfiles/Project_Default.xml`](.idea/inspectionProfiles/Project_Default.xml) | Strict `tsc --strict` verification, Vitest gutter runners, and offline GitHub Pages bundle checks. |
-| **Junie (AI Coding Agent)** | [`.junie/guidelines.md`](.junie/guidelines.md) + [`AGENTS.md`](AGENTS.md) | Enforced the `0`-byte diff invariant on `src/game/engine.ts`, fixed-step `1/60s` replay parity, QR Reed–Solomon round-trip proofs, and `1280×800` kiosk fit. |
+| **Junie (AI Coding Agent) & MCP Server** | [`.junie/guidelines.md`](.junie/guidelines.md) + [`.junie/mcp/mcp.json`](.junie/mcp/mcp.json) + [`scripts/skyline9-mcp.mjs`](scripts/skyline9-mcp.mjs) | Enforced the `0`-byte diff invariant on `src/game/engine.ts`, fixed-step `1/60s` replay parity, QR Reed–Solomon round-trip proofs, and exposes 3 live headless simulation/QR/cup MCP tools to JetBrains Junie. |
 | **JetBrains Air** | [`docs_dev/JETBRAINS_AI_WORKFLOW.md`](docs_dev/JETBRAINS_AI_WORKFLOW.md) | Split kiosk/renderer presentation, Staff Ops 4-Fan Mini-Cup bracket, and Crowd Wall `BroadcastChannel` sync across parallel reviewable sessions. |
 
 ```mermaid

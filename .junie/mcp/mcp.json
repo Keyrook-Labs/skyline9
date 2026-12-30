@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "skyline9": {
+      "command": "node",
+      "args": ["scripts/skyline9-mcp.mjs"]
+    }
+  }
+}
