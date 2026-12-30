@@ -33,9 +33,9 @@ import {
   type BoothLink,
   type BoothScreen,
 } from './game/boothSync';
-import { EVENT_LABEL_MAX, DEFAULT_EVENT_LABEL, STORAGE_KEY, browserStore, clearPartition, loadBoard } from './game/leaderboard';
-import { SEED_CODE_MAX } from './game/challenge';
-import { CUP_MATCH_IDS, DEFAULT_CUP_TAGS, createBoothCup, createDemoChampionCup, cupFilename, cupMarkdown, type CupMatchId } from './game/cup';
+import { EVENT_LABEL_MAX, DEFAULT_EVENT_LABEL, STORAGE_KEY, browserStore, clearPartition, ladderPartition, loadBoard } from './game/leaderboard';
+import { SEED_CODE_MAX, challengePartition } from './game/challenge';
+import { CUP_MATCH_IDS, DEFAULT_CUP_TAGS, createBoothCup, createDemoChampionCup, cupFilename, cupMarkdown, cupTelemetry, demoCupTopFive, type CupMatchId } from './game/cup';
 import { cleanDuelTag, DEFAULT_P1_TAG, DEFAULT_P2_TAG } from './game/duel';
 import { ROMAN, formatScore, rankTone } from './game/matchCard';
 import { dailySeed } from './game/prng';
@@ -50,6 +50,7 @@ const TRANSPORT_LABEL: Record<BoothLink['transport'], string> = {
 };
 
 const draftOf = (c: BoothConfig) => ({ event: c.event === DEFAULT_EVENT_LABEL ? '' : c.event, seed: c.seed ?? '' });
+const PREVIEW_RELAYS = [['ALPHA', 92], ['CENTER', 100], ['BRAVO', 96]] as const;
 
 type Armed = 'reset' | 'attract' | 'cup' | null;
 
@@ -120,7 +121,7 @@ export default function OpsConsole() {
 
   const home = homeSeed(config, daily);
   const partition = partitionFor(homeModeFor(config), daily, config);
-  const board = useMemo(() => loadBoard(store, partition), [store, partition, boardVersion]);
+  const savedBoard = useMemo(() => loadBoard(store, partition), [store, partition, boardVersion]);
   const stored = useMemo(() => loadBoard(store, partition, Infinity).length, [store, partition, boardVersion]);
   const live = kioskLive(kiosk, performance.now());
   const snapshot = live ? kiosk.snapshot : null;
@@ -128,6 +129,13 @@ export default function OpsConsole() {
   const cupStarted = cup && CUP_MATCH_IDS.some((id) => cup.matches[id].status === 'live' || cup.matches[id].status === 'done');
   const cupTags = cupStarted ? cup.seeds : cupDraft ?? cup?.seeds ?? DEFAULT_CUP_TAGS;
   const bracket = cupStarted ? cup : createBoothCup(cupTags, cup?.seed ?? home.code, cup?.updatedAt);
+  const demoBoard = demoCupParam && !savedBoard.length
+    ? demoCupTopFive(bracket, ladderPartition(config.event, challengePartition(bracket.seed)))
+    : [];
+  const showingDemoBoard = demoBoard.length > 0;
+  const board = showingDemoBoard ? demoBoard : savedBoard;
+  const boardSeed = showingDemoBoard ? bracket.seed : home.label;
+  const telemetry = cupTelemetry(bracket);
   const kioskBusy = snapshot?.screen === 'playing' || snapshot?.duel?.stage === 'handoff';
 
   const arm = (what: Armed) => {
@@ -188,10 +196,11 @@ export default function OpsConsole() {
   };
 
   const exportCsv = () => {
-    const blob = new Blob([ladderCsv(board, { event: config.event, seed: home.label })], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([ladderCsv(board, { event: config.event, seed: boardSeed })], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = csvFilename(config.event, home.label);
+    const name = csvFilename(config.event, boardSeed);
+    a.download = showingDemoBoard ? name.replace(/\.csv$/, '-cup-demo.csv') : name;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
@@ -430,6 +439,19 @@ export default function OpsConsole() {
                 </div>
               )}
             </>
+          ) : demoCupParam ? (
+            <div className="ops-kiosk-preview">
+              <b role="status">DEMO PREVIEW · CUP READY</b>
+              <ul className="ops-relays" aria-label="Simulated relay integrity">
+                {PREVIEW_RELAYS.map(([id, integrity]) => (
+                  <li key={id}>
+                    <span>{id}</span>
+                    <b>{integrity}%</b>
+                    <span className="ops-match-bar" aria-hidden="true"><i style={{ width: `${integrity}%` }} /></span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ) : (
             <p className="ops-empty">Open a kiosk in this browser and it appears here. The Spectator Wall follows it on its own.</p>
           )}
@@ -491,6 +513,26 @@ export default function OpsConsole() {
               </label>
             ))}
           </div>
+          <dl className="ops-cup-telemetry" aria-label="Mini-Cup telemetry">
+            <div>
+              <dt>MATCHES</dt>
+              <dd className={telemetry.activeMatchId ? 'tone-amber' : telemetry.completed === telemetry.total ? 'tone-mint' : ''}>
+                {telemetry.activeMatchId ? `${telemetry.activeMatchId.toUpperCase()} LIVE` : `${telemetry.completed}/${telemetry.total} DONE`}
+              </dd>
+            </div>
+            <div>
+              <dt>PEAK RUN</dt>
+              <dd>{telemetry.peakScore === null ? '—' : formatScore(telemetry.peakScore)}</dd>
+            </div>
+            <div>
+              <dt>FINAL MARGIN</dt>
+              <dd className={telemetry.finalMargin !== null ? 'tone-mint' : telemetry.activeMatchId === 'final' ? 'tone-amber' : ''}>
+                {telemetry.finalMargin === null
+                  ? (telemetry.activeMatchId === 'final' ? 'LIVE' : '—')
+                  : `${telemetry.finalMargin > 0 ? '+' : ''}${telemetry.finalMargin.toLocaleString('en-US')}`}
+              </dd>
+            </div>
+          </dl>
           <div className="ops-bracket" aria-label="Tournament bracket">
             <div className="ops-bracket-semis">
               {(['sf1', 'sf2'] as const).map((id) => {
@@ -528,8 +570,8 @@ export default function OpsConsole() {
                 );
               })}
             </div>
-            <svg className="ops-bracket-svg" viewBox="0 0 24 186" preserveAspectRatio="none" aria-hidden="true">
-              <path d="M0 44 H12 V93 H24 M0 142 H12 V93" fill="none" stroke={bracket.matches.final.status === 'done' ? '#2dd4a8' : bracket.matches.final.status === 'live' ? '#f5a524' : '#00aeef'} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+            <svg className={`ops-bracket-svg ${bracket.matches.final.status}`} viewBox="0 0 24 100" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M0 25 H12 V50 H24 M0 75 H12 V50" fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
             </svg>
             <div className="ops-bracket-final">
               {(() => {
@@ -624,7 +666,8 @@ export default function OpsConsole() {
 
         <section className="panel ops-ladder" aria-labelledby="ops-ladder">
           <h2 id="ops-ladder">
-            BOOTH TOP 5 <span>{config.event} · {home.label}</span>
+            BOOTH TOP 5 {showingDemoBoard && <span className="ops-demo-badge">CUP DEMO</span>}
+            <span>{showingDemoBoard ? `SEED ${boardSeed}` : `${config.event} · ${boardSeed}`}</span>
           </h2>
           <table>
             <thead>

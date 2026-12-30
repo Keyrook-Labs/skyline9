@@ -2068,7 +2068,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v3.5.0</div>
+        <div className="dev">v3.6</div>
       </footer>
     </div>
   );

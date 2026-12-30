@@ -1,6 +1,8 @@
 /** The four-fan booth bracket. Time is supplied by the caller at the broadcast boundary. */
 import { sanitizeSeedCode } from './challenge';
 import { cleanDuelTag } from './duel';
+import { rankFor } from './engine';
+import { BOARD_SIZE, sortEntries, type BoardEntry } from './leaderboard';
 
 export const DEFAULT_CUP_TAGS = ['KAI', 'ZOE', 'MKO', 'RIN'] as const;
 export const CUP_MATCH_IDS = ['sf1', 'sf2', 'final'] as const;
@@ -123,6 +125,47 @@ export function createDemoChampionCup(seed: string, tags: readonly unknown[] = D
   const c1 = recordCupResult(launchCupMatch(c0, 'sf1', 11), 'sf1', 19_400, 16_850, 12);
   const c2 = recordCupResult(launchCupMatch(c1, 'sf2', 13), 'sf2', 21_150, 18_300, 14);
   return recordCupResult(launchCupMatch(c2, 'final', 15), 'final', 22_100, 23_600, 16);
+}
+
+type CompletedMatch = CupMatch & { p1Tag: string; p2Tag: string; p1Score: number; p2Score: number };
+
+function completedMatches(cup: BoothCupState): CompletedMatch[] {
+  return CUP_MATCH_IDS.map((id) => cup.matches[id]).filter(
+    (match): match is CompletedMatch =>
+      match.status === 'done' && match.p1Tag !== null && match.p2Tag !== null && match.p1Score !== null && match.p2Score !== null,
+  );
+}
+
+/** In-memory preview rows from completed legs, with simulated accuracy and combo. */
+export function demoCupTopFive(cup: BoothCupState, partition: string): BoardEntry[] {
+  const entries = completedMatches(cup).flatMap((match) =>
+    ([[match.p1Tag, match.p1Score], [match.p2Tag, match.p2Score]] as const).map(([tag, score]) => {
+      const pace = Math.min(1, score / 25_000);
+      return {
+        tag,
+        score,
+        rank: rankFor(score),
+        partition,
+        accuracy: Math.round(92 * pace) / 100,
+        peakCombo: Math.round(26 * pace),
+        at: 0,
+      };
+    }),
+  );
+  return sortEntries(entries).slice(0, BOARD_SIZE);
+}
+
+/** Bracket progress, highest finished leg and final score gap for the Ops tiles. */
+export function cupTelemetry(cup: BoothCupState) {
+  const matches = completedMatches(cup);
+  const final = matches.find((match) => match.id === 'final');
+  return {
+    completed: matches.length,
+    total: CUP_MATCH_IDS.length,
+    activeMatchId: cup.activeMatchId,
+    peakScore: matches.length ? Math.max(...matches.flatMap((match) => [match.p1Score, match.p2Score])) : null,
+    finalMargin: final ? Math.abs(final.p1Score - final.p2Score) : null,
+  };
 }
 
 const cleanMd = (text: string) => text.replace(/[\r\n|]+/g, ' ').trim();

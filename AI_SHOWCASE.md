@@ -1,6 +1,6 @@
 # One seed, two pilots, three screens
 
-**SKYLINE 9 // RELAY OVERRIDE v3.5.0 · Wave 17 · Category 3 Event Mini Game**
+**SKYLINE 9 // RELAY OVERRIDE v3.6.0 · Wave 18 · Category 3 Event Mini Game**
 
 A second player should be able to walk up to the booth, take the first player's controls, face the same waves, and beat a flight they just watched. The crowd should see the lead change. Staff should be able to prepare the next seed with the venue Wi-Fi off. Each of those promises gave the coding agent something concrete to prove.
 
@@ -56,4 +56,6 @@ The review that mattered most was a real booth interaction. Use `?preview=duel&s
 
 The Wave 16–18 releases added a four-fan bracket across the kiosk, Staff Ops and Spectator Wall, with a `1280×800` fit and a strict `0`-byte diff lock on `src/game/engine.ts`. In v3.6.0, Staff Ops (`?screen=ops`) was overhauled from a text list into a **live visual SVG Tournament Bracket** (SF1 & SF2 proportional score bars wired into GRAND FINAL → glowing CHAMPION trophy plate), 1-click **`POSTER (.PNG)`** `1200×675` Canvas 2D bracket poster export, and compact `KIOSK / SPECTATOR / MOBILE QR` copy-link tiles (`274/274` Vitest PASS, `0` engine.ts diff). [Bracket & card specs](src/game/cup.test.ts) · [Broadcast specs](src/game/boothSync.test.ts)
 
-![SKYLINE 9 v3.6.0 Booth Ops Console (?screen=ops&demo=cup) with visual SVG 4-fan tournament bracket, champion trophy plate, and Poster PNG export](docs_dev/screenshot-ops-bracket-v36.png)
+The v3.6 polish makes `?screen=ops&demo=cup` self-contained for judging. An empty event ladder gets a labeled Top 5 from the completed bracket, with CSV export and simulated accuracy and combos. The kiosk panel previews relay integrity until a real kiosk connects. The bracket shows completed matches, peak run and final margin, and the cabinet HUD reads `v3.6`. [Preview and telemetry specs](src/game/cup.test.ts)
+
+![SKYLINE 9 v3.6.0 Booth Ops Console showing the Cup Demo Top 5, simulated kiosk relay integrity, and completed Mini-Cup bracket with telemetry](docs_dev/screenshot-ops-bracket-v36.png)

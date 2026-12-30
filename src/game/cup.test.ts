@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createBoothCup, createDemoChampionCup, cupFilename, cupMarkdown, launchCupMatch, nextPlayableMatch, parseCupBroadcast, recordCupResult } from './cup';
+import { createBoothCup, createDemoChampionCup, cupFilename, cupMarkdown, cupTelemetry, demoCupTopFive, launchCupMatch, nextPlayableMatch, parseCupBroadcast, recordCupResult } from './cup';
 import { buildMatchCard, layoutMatchCard, CARD_SAFE } from './matchCard';
 import { createDuel, finishP1, finishP2, startP2 } from './duel';
 import { botInput, makeConfig, simulate } from './engine';
@@ -87,6 +87,58 @@ describe('parseCupBroadcast', () => {
       { ...scored, matches: { ...scored.matches, sf1: { ...scored.matches.sf1, winnerTag: 'ZOE' } } },
       { ...scored, matches: { ...scored.matches, final: { ...scored.matches.final, p1Tag: 'ZOE' } } },
     ]) expect(parseCupBroadcast(raw)).toBeNull();
+  });
+});
+
+describe('Ops Cup preview', () => {
+  const partition = 'GDC 2027|SEED:C9-GDC27';
+
+  it('ranks the five highest demo legs deterministically, including repeat pilots', () => {
+    const demo = createDemoChampionCup('C9-GDC27');
+    const rows = demoCupTopFive(demo, partition);
+    expect(rows.map(({ tag, score, rank }) => [tag, score, rank])).toEqual([
+      ['MKO', 23_600, 'S'],
+      ['KAI', 22_100, 'S'],
+      ['MKO', 21_150, 'A'],
+      ['KAI', 19_400, 'A'],
+      ['RIN', 18_300, 'A'],
+    ]);
+    for (const row of rows) {
+      expect(row).toMatchObject({ partition, at: 0 });
+      expect(row.accuracy).toBeGreaterThanOrEqual(0.65);
+      expect(row.accuracy).toBeLessThan(1);
+      expect(row.peakCombo).toBeGreaterThanOrEqual(10);
+      expect(Number.isInteger(row.peakCombo)).toBe(true);
+    }
+    expect(demoCupTopFive(createDemoChampionCup('C9-GDC27'), partition)).toEqual(rows);
+  });
+
+  it('uses only completed legs and keeps zero-score finishes', () => {
+    const live = launchCupMatch(fresh(), 'sf1');
+    expect(demoCupTopFive(live, partition)).toEqual([]);
+    const sf1 = recordCupResult(live, 'sf1', 0, 0);
+    const sf2 = launchCupMatch(sf1, 'sf2');
+    expect(demoCupTopFive(sf2, partition).map(({ tag, score }) => [tag, score])).toEqual([['KAI', 0], ['ZOE', 0]]);
+  });
+
+  it('reports all three demo matches, with peak run and final margin', () => {
+    expect(cupTelemetry(createDemoChampionCup('C9-GDC27'))).toEqual({
+      completed: 3, total: 3, activeMatchId: null, peakScore: 23_600, finalMargin: 1_500,
+    });
+  });
+
+  it('tracks the active round and distinguishes a tied final from a pending margin', () => {
+    const empty = fresh();
+    expect(cupTelemetry(empty)).toEqual({ completed: 0, total: 3, activeMatchId: null, peakScore: null, finalMargin: null });
+    const sf1 = launchCupMatch(empty, 'sf1');
+    expect(cupTelemetry(sf1)).toMatchObject({ completed: 0, activeMatchId: 'sf1', peakScore: null, finalMargin: null });
+    const scored = recordCupResult(sf1, 'sf1', 16_000, 0);
+    const qualified = recordCupResult(scored, 'sf2', 10_000, 9_000);
+    const final = launchCupMatch(qualified, 'final');
+    expect(cupTelemetry(final)).toMatchObject({ completed: 2, activeMatchId: 'final', peakScore: 16_000, finalMargin: null });
+    expect(cupTelemetry(recordCupResult(final, 'final', 12_000, 12_000))).toMatchObject({
+      completed: 3, activeMatchId: null, peakScore: 16_000, finalMargin: 0,
+    });
   });
 });
 
