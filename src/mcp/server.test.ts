@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { handleMcpRequest, TOOLS } from './server';
 
 describe('SKYLINE 9 JetBrains Junie MCP Server', () => {
-  it('initializes and exposes all 3 booth-engineering tools', () => {
+  it('initializes and exposes all 4 booth-engineering tools', () => {
     const init = handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'initialize' }) as { result: { serverInfo: { name: string } } };
     expect(init.result.serverInfo.name).toBe('skyline9-mcp');
     const list = handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) as { result: { tools: typeof TOOLS } };
@@ -10,6 +10,7 @@ describe('SKYLINE 9 JetBrains Junie MCP Server', () => {
       'skyline9_simulate_seed',
       'skyline9_verify_qr',
       'skyline9_cup_bracket',
+      'skyline9_booth_readiness',
     ]);
   });
 
@@ -26,5 +27,12 @@ describe('SKYLINE 9 JetBrains Junie MCP Server', () => {
 
     const cup = handleMcpRequest({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'skyline9_cup_bracket', arguments: { seed: 'C9-GDC27', tags: ['ACE', 'FOX', 'KAI', 'ZOE'] } } }) as { result: { content: { text: string }[]; isError: boolean } };
     expect(JSON.parse(cup.result.content[0].text).championTag).toBe('ACE');
+
+    const ready = handleMcpRequest({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'skyline9_booth_readiness', arguments: { seed: 'C9-GDC27', event: 'GDC 2027' } } }) as { result: { content: { text: string }[]; isError: boolean } };
+    expect(ready.result.isError).toBe(false);
+    const readyData = JSON.parse(ready.result.content[0].text);
+    expect(readyData.ready).toBe(true);
+    expect(readyData.determinismVerified).toBe(true);
+    expect(readyData.qrValid).toBe(true);
   });
 });

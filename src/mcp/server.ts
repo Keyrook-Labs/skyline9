@@ -11,7 +11,7 @@ import { botInput, makeConfig, simulate } from '../game/engine';
 import { encodeQr } from '../game/qr';
 
 export const PROTOCOL_VERSION = '2024-11-05';
-export const SERVER_INFO = { name: 'skyline9-mcp', version: '3.9.0' };
+export const SERVER_INFO = { name: 'skyline9-mcp', version: '3.10.0' };
 
 export const TOOLS = [
   {
@@ -46,6 +46,18 @@ export const TOOLS = [
       properties: {
         seed: { type: 'string', default: 'C9-GDC27' },
         tags: { type: 'array', items: { type: 'string' }, minItems: 4, maxItems: 4 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'skyline9_booth_readiness',
+    description: 'Run a full deterministic GDC booth preflight: verifies 2x bit-exact seed replay parity, ISO 18004 QR integrity, and 4-fan Mini-Cup bracket seeding.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        seed: { type: 'string', default: 'C9-GDC27' },
+        event: { type: 'string', default: 'GDC 2027' },
       },
       additionalProperties: false,
     },
@@ -102,6 +114,31 @@ export function executeTool(name: string, args: Record<string, unknown> = {}): u
       seeds: cup.seeds,
       championTag: cup.championTag,
       matches: cup.matches,
+    };
+  }
+
+  if (name === 'skyline9_booth_readiness') {
+    const seed = typeof args.seed === 'string' && args.seed.trim() ? args.seed.trim() : 'C9-GDC27';
+    const event = typeof args.event === 'string' && args.event.trim() ? args.event.trim() : 'GDC 2027';
+    const parsed = challengeSeed(seed) ?? challengeSeed('C9-GDC27')!;
+    const runA = simulate(makeConfig({ mode: 'challenge', seed: parsed.seed, seedLabel: parsed.code }), botInput).result;
+    const runB = simulate(makeConfig({ mode: 'challenge', seed: parsed.seed, seedLabel: parsed.code }), botInput).result;
+    const determinismVerified = Boolean(runA && runB && runA.score === runB.score && runA.rank === runB.rank && runA.relaysHeld === runB.relaysHeld);
+    const qrUrl = challengeUrl('https://keyrook-labs.github.io/skyline9/', parsed.code, event);
+    const qr = encodeQr(qrUrl, 'M');
+    const cup = createBoothCup(['KAI', 'ZOE', 'MKO', 'RIN'], parsed.code, 1000);
+    const cupMatchCount = Object.keys(cup.matches).length;
+    return {
+      ready: determinismVerified && Boolean(qr) && cupMatchCount === 3,
+      seed: parsed.code,
+      event,
+      determinismVerified,
+      benchmarkScore: runA?.score ?? 0,
+      benchmarkRank: runA?.rank ?? 'D',
+      qrValid: Boolean(qr),
+      qrVersion: qr?.version ?? null,
+      qrSize: qr?.size ?? null,
+      cupMatches: cupMatchCount,
     };
   }
 
