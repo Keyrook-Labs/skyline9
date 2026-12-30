@@ -206,6 +206,96 @@ export default function OpsConsole() {
     setNotice(`EXPORTED ${cupFilename(config.event, bracket.seed).toUpperCase()}`);
   };
 
+  const exportCupPoster = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1200;
+    canvas.height = 675;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const bg = ctx.createLinearGradient(0, 0, 1200, 675);
+    bg.addColorStop(0, '#0b1019');
+    bg.addColorStop(1, '#121b2c');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 1200, 675);
+    // Subtle telemetry grid
+    ctx.strokeStyle = 'rgba(0, 174, 239, 0.08)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < 1200; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 675); ctx.stroke(); }
+    for (let y = 0; y < 675; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1200, y); ctx.stroke(); }
+    // Header bar
+    ctx.fillStyle = '#00aeef';
+    ctx.fillRect(0, 0, 1200, 5);
+    ctx.fillStyle = '#eceff4';
+    ctx.font = '800 34px "JetBrains Mono", monospace';
+    ctx.fillText('SKYLINE 9 // 4-FAN BOOTH MINI-CUP', 52, 74);
+    ctx.fillStyle = '#8fa4c2';
+    ctx.font = '600 17px "JetBrains Mono", monospace';
+    ctx.fillText(`${config.event.toUpperCase()}  ·  SAME SEED ${bracket.seed}`, 52, 106);
+
+    const drawMatch = (m: (typeof bracket.matches)[CupMatchId], x: number, y: number, w: number, h: number) => {
+      ctx.fillStyle = '#0f1623';
+      ctx.strokeStyle = m.status === 'live' ? '#f5a524' : m.status === 'done' ? '#2dd4a8' : '#2a3852';
+      ctx.lineWidth = 2;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+      ctx.fillStyle = m.status === 'live' ? '#f5a524' : m.status === 'done' ? '#2dd4a8' : '#7b8ea8';
+      ctx.font = '700 14px "JetBrains Mono", monospace';
+      ctx.fillText(`${m.label} · ${m.status.toUpperCase()}`, x + 18, y + 28);
+      const rows: Array<[string | null, number | null, boolean]> = [
+        [m.p1Tag, m.p1Score, !!m.winnerTag && m.winnerTag === m.p1Tag],
+        [m.p2Tag, m.p2Score, !!m.winnerTag && m.winnerTag === m.p2Tag],
+      ];
+      rows.forEach(([tag, sc, win], idx) => {
+        const ry = y + 66 + idx * 46;
+        if (win) { ctx.fillStyle = 'rgba(45, 212, 168, 0.14)'; ctx.fillRect(x + 12, ry - 26, w - 24, 36); }
+        ctx.fillStyle = win ? '#2dd4a8' : '#eceff4';
+        ctx.font = '800 24px "JetBrains Mono", monospace';
+        ctx.fillText(tag ?? 'TBD', x + 20, ry);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = win ? '#2dd4a8' : '#9ab0cc';
+        ctx.fillText(sc === null ? '—' : formatScore(sc), x + w - 20, ry);
+        ctx.textAlign = 'left';
+      });
+    };
+    drawMatch(bracket.matches.sf1, 52, 175, 310, 146);
+    drawMatch(bracket.matches.sf2, 52, 415, 310, 146);
+    drawMatch(bracket.matches.final, 445, 295, 320, 146);
+    // Connectors
+    ctx.strokeStyle = bracket.matches.final.status === 'done' ? '#2dd4a8' : '#00aeef';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(362, 248); ctx.lineTo(404, 248); ctx.lineTo(404, 368); ctx.lineTo(445, 368);
+    ctx.moveTo(362, 488); ctx.lineTo(404, 488); ctx.lineTo(404, 368);
+    ctx.moveTo(765, 368); ctx.lineTo(840, 368);
+    ctx.stroke();
+    // Champion plate
+    ctx.fillStyle = '#0e1f22';
+    ctx.strokeStyle = bracket.championTag ? '#2dd4a8' : '#2a3852';
+    ctx.lineWidth = 2.5;
+    ctx.fillRect(840, 278, 308, 180);
+    ctx.strokeRect(840, 278, 308, 180);
+    ctx.fillStyle = '#2dd4a8';
+    ctx.font = '700 16px "JetBrains Mono", monospace';
+    ctx.fillText('BOOTH CHAMPION', 874, 322);
+    ctx.fillStyle = bracket.championTag ? '#2dd4a8' : '#5e718c';
+    ctx.font = '800 68px "JetBrains Mono", monospace';
+    ctx.fillText(bracket.championTag ?? 'TBD', 874, 405);
+    ctx.fillStyle = '#6f84a1';
+    ctx.font = '600 13px "JetBrains Mono", monospace';
+    ctx.fillText('CLOUD9 × JETBRAINS HACKATHON · ZERO-WI-FI DETERMINISTIC SEED BRACKET', 52, 636);
+
+    const pngName = cupFilename(config.event, bracket.seed).replace(/\.md$/, '.png');
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = pngName;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      setNotice(`EXPORTED ${pngName.toUpperCase()}`);
+    }, 'image/png');
+  };
+
   const copyCupRecap = () => {
     copy('CUP RECAP', cupMarkdown(bracket, config.event));
   };
@@ -378,7 +468,9 @@ export default function OpsConsole() {
         </section>
 
         <section className="panel ops-cup" aria-labelledby="ops-cup">
-          <h2 id="ops-cup">4-FAN BOOTH MINI-CUP</h2>
+          <h2 id="ops-cup">
+            4-FAN BOOTH MINI-CUP <span>SEED {bracket.seed}</span>
+          </h2>
           <div className="ops-cup-seeds" role="group" aria-label="Mini-Cup seed tags">
             {cupTags.map((tag, i) => (
               <label key={i}>
@@ -399,37 +491,98 @@ export default function OpsConsole() {
               </label>
             ))}
           </div>
-          <p className="ops-cup-seed">SAME SEED <b>{bracket.seed}</b></p>
-          <ol className="ops-cup-matches">
-            {CUP_MATCH_IDS.map((id) => {
-              const match = bracket.matches[id];
-              const playable = (match.status === 'ready' && !bracket.activeMatchId) || match.status === 'live';
-              return (
-                <li key={id} className={`ops-cup-match ${match.status}`}>
-                  <b>{match.label}</b>
-                  <span className="ops-cup-status">{match.status}</span>
-                  <div className="ops-cup-scores">
-                    <span>{match.p1Tag ?? 'TBD'} <b>{match.p1Score === null ? '—' : formatScore(match.p1Score)}</b></span>
-                    <span>{match.p2Tag ?? 'TBD'} <b>{match.p2Score === null ? '—' : formatScore(match.p2Score)}</b></span>
+          <div className="ops-bracket" aria-label="Tournament bracket">
+            <div className="ops-bracket-semis">
+              {(['sf1', 'sf2'] as const).map((id) => {
+                const match = bracket.matches[id];
+                const playable = (match.status === 'ready' && !bracket.activeMatchId) || match.status === 'live';
+                const maxSc = Math.max(1, match.p1Score ?? 0, match.p2Score ?? 0);
+                return (
+                  <div key={id} className={`ops-cup-match ${match.status}`}>
+                    <div className="ops-match-head">
+                      <b>{match.label}</b>
+                      <span className="ops-cup-status">{match.winnerTag ? `${match.winnerTag} ✓` : match.status}</span>
+                    </div>
+                    <div className="ops-match-rows">
+                      {([
+                        [match.p1Tag, match.p1Score],
+                        [match.p2Tag, match.p2Score],
+                      ] as const).map(([tag, sc], idx) => {
+                        const won = !!match.winnerTag && match.winnerTag === tag;
+                        const pct = sc === null ? 0 : Math.max(10, Math.round((sc / maxSc) * 100));
+                        return (
+                          <div key={idx} className={`ops-match-row${won ? ' is-win' : ''}`}>
+                            <span className="tag">{tag ?? 'TBD'}</span>
+                            <span className="ops-match-bar"><i style={{ width: `${pct}%` }} /></span>
+                            <b className="sc">{sc === null ? '—' : formatScore(sc)}</b>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {!match.winnerTag && (
+                      <button className="cup-launch" onClick={() => launchCup(id)} aria-label={`Launch ${match.label}`} disabled={!playable || !snapshot || kioskBusy}>
+                        LAUNCH {match.label}
+                      </button>
+                    )}
                   </div>
-                  {match.winnerTag ? <span className="ops-cup-winner">{match.winnerTag} WINS</span> : (
-                    <button className="cup-launch" onClick={() => launchCup(id)} aria-label={`Launch ${match.label}`} disabled={!playable || !snapshot || kioskBusy}>
-                      LAUNCH
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-          <div className="ops-cup-champion" role="status">
-            <span>CHAMPION</span>
-            <b>{bracket.championTag ?? '—'}</b>
+                );
+              })}
+            </div>
+            <svg className="ops-bracket-svg" viewBox="0 0 24 186" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M0 44 H12 V93 H24 M0 142 H12 V93" fill="none" stroke={bracket.matches.final.status === 'done' ? '#2dd4a8' : bracket.matches.final.status === 'live' ? '#f5a524' : '#00aeef'} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+            </svg>
+            <div className="ops-bracket-final">
+              {(() => {
+                const match = bracket.matches.final;
+                const playable = (match.status === 'ready' && !bracket.activeMatchId) || match.status === 'live';
+                const maxSc = Math.max(1, match.p1Score ?? 0, match.p2Score ?? 0);
+                return (
+                  <div className={`ops-cup-match is-final ${match.status}`}>
+                    <div className="ops-match-head">
+                      <b>FINAL</b>
+                      <span className="ops-cup-status">{match.winnerTag ? `${match.winnerTag} ★` : match.status}</span>
+                    </div>
+                    <div className="ops-match-rows">
+                      {([
+                        [match.p1Tag, match.p1Score],
+                        [match.p2Tag, match.p2Score],
+                      ] as const).map(([tag, sc], idx) => {
+                        const won = !!match.winnerTag && match.winnerTag === tag;
+                        const pct = sc === null ? 0 : Math.max(10, Math.round((sc / maxSc) * 100));
+                        return (
+                          <div key={idx} className={`ops-match-row${won ? ' is-win' : ''}`}>
+                            <span className="tag">{tag ?? 'TBD'}</span>
+                            <span className="ops-match-bar"><i style={{ width: `${pct}%` }} /></span>
+                            <b className="sc">{sc === null ? '—' : formatScore(sc)}</b>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {!match.winnerTag && (
+                      <button className="cup-launch" onClick={() => launchCup('final')} aria-label={`Launch ${match.label}`} disabled={!playable || !snapshot || kioskBusy}>
+                        LAUNCH FINAL
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+              <div className={`ops-cup-champion${bracket.championTag ? ' is-crowned' : ''}`} role="status">
+                <svg className="ops-cup-trophy" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                  <path d="M7 4h10v5a5 5 0 0 1-10 0V4z M7 6H4v2a3 3 0 0 0 3 3 M17 6h3v2a3 3 0 0 1-3 3 M12 14v5 M8 19h8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <div>
+                  <span>CHAMPION</span>
+                  <b>{bracket.championTag ?? 'TBD'}</b>
+                </div>
+              </div>
+            </div>
           </div>
           <div className="ops-cup-actions">
-            <button id="ops-export-cup" onClick={exportCupMd}>EXPORT CUP (.MD)</button>
-            <button id="ops-copy-cup" onClick={copyCupRecap}>{copied?.what === 'CUP RECAP' ? (copied.ok ? 'COPIED RECAP' : 'FAILED') : 'COPY RECAP'}</button>
+            <button id="ops-export-cup-png" className="primary" onClick={exportCupPoster}>POSTER (.PNG)</button>
+            <button id="ops-export-cup" onClick={exportCupMd}>RECAP (.MD)</button>
+            <button id="ops-copy-cup" onClick={copyCupRecap}>{copied?.what === 'CUP RECAP' ? (copied.ok ? 'COPIED ✓' : 'FAILED') : 'COPY RECAP'}</button>
             <button className={armed === 'cup' ? 'danger' : ''} onClick={resetCup}>{armed === 'cup' ? 'CONFIRM RESET' : 'RESET CUP'}</button>
-            <a className="btn" href={screenUrl(href, 'spectator', config, { demo: 'cup' })} target="_blank" rel="noopener">SPECTATOR DEMO ↗</a>
+            <a className="btn ops-cup-demo-link" href={screenUrl(href, 'spectator', config, { demo: 'cup' })} target="_blank" rel="noopener">SPECTATOR CUP WALL ↗</a>
           </div>
         </section>
 
@@ -449,15 +602,24 @@ export default function OpsConsole() {
               2P DUEL DEMO ↗
             </a>
           </div>
-          {links.map(([name, url]) => (
-            <div key={name} className="ops-link">
-              <span className="k">{name}</span>
-              <span className="url">{url}</span>
-              <button onClick={() => copy(name, url)} aria-label={`Copy ${name}`}>
-                {copied?.what === name ? (copied.ok ? 'COPIED' : 'FAILED') : 'COPY'}
-              </button>
-            </div>
-          ))}
+          <div className="ops-link-grid" role="group" aria-label="Quick copy booth links">
+            {links.map(([name, url]) => {
+              const shortLabel = name.replace(/ URL$/, '').replace('MOBILE CHALLENGE', 'MOBILE QR');
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  className={`ops-link-card${copied?.what === name ? ' is-copied' : ''}`}
+                  title={url}
+                  onClick={() => copy(name, url)}
+                  aria-label={`Copy ${name}`}
+                >
+                  <span className="k">{shortLabel}</span>
+                  <b className="act">{copied?.what === name ? (copied.ok ? 'COPIED ✓' : 'FAILED') : 'COPY LINK'}</b>
+                </button>
+              );
+            })}
+          </div>
         </section>
 
         <section className="panel ops-ladder" aria-labelledby="ops-ladder">

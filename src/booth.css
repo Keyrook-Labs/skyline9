@@ -244,9 +244,15 @@
 .ops .ops-kiosk-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ops .ops-duel-bar { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border: 1px solid var(--amber); background: rgba(var(--amber-rgb), 0.12); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; }
 .ops .ops-duel-bar b { color: var(--amber); }
-.ops .ops-link { display: grid; grid-template-columns: 160px minmax(0, 1fr) 76px; align-items: center; gap: 10px; }
-.ops .ops-link .k { font-size: 10px; letter-spacing: 0.14em; color: var(--dim); }
-.ops .ops-link .url { padding: 6px 10px; border: 1px solid var(--line-soft); background: rgba(0, 0, 0, 0.35); font-size: 11px; line-height: 15px; word-break: break-all; user-select: text; }
+.ops .ops-link-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: auto; }
+.ops .ops-link-card {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 4px;
+  min-height: 54px; padding: 8px 10px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.34); text-align: left;
+}
+.ops .ops-link-card .k { font-size: 9.5px; letter-spacing: 0.14em; color: var(--dim); }
+.ops .ops-link-card .act { font-size: 10.5px; letter-spacing: 0.1em; color: var(--blue); }
+.ops .ops-link-card.is-copied { border-color: var(--mint); background: rgba(var(--mint-rgb), 0.12); }
+.ops .ops-link-card.is-copied .act { color: var(--mint); }
 
 .ops table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .ops th { padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: 9px; font-weight: 600; letter-spacing: 0.16em; text-align: left; color: var(--dim); }
@@ -259,27 +265,50 @@
 .ops .ops-cup { border-top-color: var(--amber); background: var(--bezel); }
 .ops .ops-cup-seeds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .ops .ops-cup-seeds label { grid-template-columns: auto minmax(0, 1fr); gap: 4px; }
-.ops .ops-cup-seeds input { min-width: 0; width: 100%; height: 32px; padding: 0 4px; text-align: center; font-size: 13px; }
-.ops .ops-cup-seed { font-size: 11px; color: var(--dim); letter-spacing: 0.1em; }
-.ops .ops-cup-seed b { color: var(--blue); }
-.ops .ops-cup-matches { display: grid; gap: 8px; list-style: none; }
-.ops .ops-cup-match { display: grid; grid-template-columns: minmax(0, 1fr) 88px; gap: 6px 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); background: var(--carbon); }
-.ops .ops-cup-match > b { font-size: 12px; letter-spacing: 0.12em; }
+.ops .ops-cup-seeds input { min-width: 0; width: 100%; height: 30px; padding: 0 4px; text-align: center; font-size: 13px; }
+.ops .ops-bracket {
+  flex: 1; display: grid; grid-template-columns: minmax(0, 1.05fr) 24px minmax(0, 1fr);
+  align-items: center; gap: 0; padding: 6px 0;
+}
+.ops .ops-bracket-semis { display: grid; gap: 14px; }
+.ops .ops-bracket-svg { width: 24px; height: 186px; align-self: center; display: block; }
+.ops .ops-bracket-final { display: grid; gap: 10px; }
+.ops .ops-cup-match {
+  display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--blue); background: var(--carbon);
+}
 .ops .ops-cup-match.live { border-color: var(--amber); }
-.ops .ops-cup-status { text-align: center; font-size: 10px; letter-spacing: 0.1em; color: var(--dim); text-transform: uppercase; }
+.ops .ops-cup-match.done { border-left-color: var(--mint); }
+.ops .ops-cup-match.is-final { border-left-color: var(--amber); }
+.ops .ops-cup-match.is-final.done { border-color: rgba(var(--mint-rgb), 0.55); border-left-color: var(--mint); }
+.ops .ops-match-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.ops .ops-match-head b { font-size: 11px; letter-spacing: 0.14em; }
+.ops .ops-cup-status { font-size: 9.5px; letter-spacing: 0.1em; color: var(--dim); text-transform: uppercase; }
 .ops .ops-cup-match.live .ops-cup-status { color: var(--amber); }
-.ops .ops-cup-match.done .ops-cup-status,
-.ops .ops-cup-winner { color: var(--mint); }
-.ops .ops-cup-winner { font-size: 10px; font-weight: 700; text-align: center; }
-.ops .ops-cup-scores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; font-size: 11px; color: var(--dim); }
-.ops .ops-cup-scores span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.ops .ops-cup-scores b { color: var(--chalk); }
-.ops .cup-launch { min-height: 28px; padding: 0 6px; border-color: var(--blue); color: var(--blue); }
-.ops .ops-cup-champion { display: flex; justify-content: space-between; align-items: center; min-height: 36px; padding: 0 10px; border-block: 1px solid var(--line); color: var(--mint); font-size: 12px; letter-spacing: 0.12em; }
-.ops .ops-cup-champion b { font-size: 18px; }
-.ops .ops-cup-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.ops .ops-cup-actions > * { padding: 0 6px; font-size: 10px; letter-spacing: 0.05em; }
-.ops .ops-cup-actions .btn { border-color: var(--amber); color: var(--amber); }
+.ops .ops-cup-match.done .ops-cup-status { color: var(--mint); font-weight: 700; }
+.ops .ops-match-rows { display: grid; gap: 4px; }
+.ops .ops-match-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 6px; font-size: 11px; color: var(--dim); }
+.ops .ops-match-row .tag { font-weight: 700; color: var(--chalk); }
+.ops .ops-match-row .sc { font-size: 11px; color: var(--dim); }
+.ops .ops-match-row.is-win .tag, .ops .ops-match-row.is-win .sc { color: var(--mint); }
+.ops .ops-match-bar { height: 6px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+.ops .ops-match-bar i { display: block; height: 100%; background: var(--blue); }
+.ops .ops-match-row.is-win .ops-match-bar i { background: var(--mint); }
+.ops .cup-launch { min-height: 26px; padding: 0 6px; border-color: var(--blue); color: var(--blue); font-size: 10px; }
+.ops .ops-cup-champion {
+  display: flex; align-items: center; gap: 10px; padding: 9px 11px;
+  border: 1px solid var(--line); background: rgba(0, 0, 0, 0.35); color: var(--dim);
+}
+.ops .ops-cup-champion.is-crowned {
+  border-color: var(--mint); background: rgba(var(--mint-rgb), 0.12); color: var(--mint);
+}
+.ops .ops-cup-champion div { display: flex; flex-direction: column; line-height: 1.1; }
+.ops .ops-cup-champion span { font-size: 9px; letter-spacing: 0.16em; }
+.ops .ops-cup-champion b { font-size: 20px; letter-spacing: 0.1em; color: var(--chalk); }
+.ops .ops-cup-champion.is-crowned b { color: var(--mint); }
+.ops .ops-cup-trophy { flex: none; }
+.ops .ops-cup-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: auto; }
+.ops .ops-cup-actions > * { min-height: 32px; padding: 0 6px; font-size: 10px; letter-spacing: 0.06em; }
+.ops .ops-cup-actions .ops-cup-demo-link { grid-column: 1 / -1; border-color: var(--amber); color: var(--amber); }
 
 @media (min-width: 1160px) {
   .ops .ops-grid {
@@ -297,9 +326,6 @@
   .ops .ops-kiosk-actions > button { padding: 0 6px; font-size: 10px; letter-spacing: 0.05em; }
   .ops .ops-kiosk-actions > button.danger { white-space: normal; }
   .ops .ops-duel-bar { font-size: 10px; letter-spacing: 0.05em; }
-  .ops .ops-link { grid-template-columns: minmax(0, 1fr) 76px; gap: 4px 10px; }
-  .ops .ops-link .k { grid-column: 1 / -1; }
-  .ops .ops-link .url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ops .ops-ladder .ops-actions { flex-wrap: wrap; }
 }
 
