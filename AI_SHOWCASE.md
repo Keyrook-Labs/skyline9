@@ -1,6 +1,6 @@
 # One seed, two pilots, three screens
 
-**SKYLINE 9 // RELAY OVERRIDE v3.2.0 · Wave 14 · Category 3 Event Mini Game**
+**SKYLINE 9 // RELAY OVERRIDE v3.3.0 · Wave 15 · Category 3 Event Mini Game**
 
 A second player should be able to walk up to the booth, take the first player's controls, face the same waves, and beat a flight they just watched. The crowd should see the lead change. Staff should be able to prepare the next seed with the venue Wi-Fi off. Each of those promises gave the coding agent something concrete to prove.
 
@@ -28,6 +28,9 @@ The first three are working briefs reconstructed from the repository's guideline
 | **QR round-trip.** A convincing QR image gave us no evidence that its byte stream fit or would scan on a phone. The report also had to reserve space for the tile and its quiet zone. | The QR verification decodes generated symbols separately and checks both format copies, Reed–Solomon syndromes in each block, termination and padding. One symbol is pinned module for module against Apple CoreImage. The project log records phone-handoff scans via Apple Vision. [QR methodology](docs_dev/METHODOLOGY.md#8-challenge-qr) |
 | **Broadcast timing.** A wall beside a hidden kiosk tab could mirror a frozen feed because the browser throttled animation frames. A delayed packet could also arrive after a newer snapshot. | The kiosk publishes a paused state, the wall can return to its demo, and per-sender sequencing discards stale packets. Tests cover kiosk handover and protect the current ladder when Ops pushes a seed during play or the report. [Spectator and Ops specs](src/game/boothSync.test.ts) |
 | **Replay parity.** A “deterministic” match still produced a visible timing discrepancy at the buzzer. The finished broadcast snapshot could retain about `2e-12` seconds after 3,600 steps. | We rounded the broadcast clock to milliseconds and checked the final rank and verdict. Wave 14 used tick-by-tick comparison against the v3.1.0 source, including an early loss and both duel legs, with identical waves, scores, telemetry and poses. [Broadcast specs](src/game/boothSync.test.ts) |
+| **Strict type & purity boundary in Wave 15.** Adding the live `LEAD TAKEN` / `NEW BOOTH RECORD` crown fanfare and custom P1/P2 Ops tags tripped `tsc --strict` immediately when `App.tsx` read `duel.p1Score` (the broadcast DTO field) instead of `duel.p1.score` (the kiosk state field). | Fixing the type boundary and keeping `audio.crown()` strictly inside the kiosk audio loop (never inside `engine.ts` `step()`) delivered custom fan handles (`KAI` vs `ZOE`) and the emerald crown banner while preserving 100% fixed-step replay determinism across all 260 Vitest specs. [Crown & broadcast specs](src/game/boothSync.test.ts) |
+
+![SKYLINE 9 v3.3.0 Overhead Crowd Wall (?screen=spectator&demo=duel) flashing emerald 017100 and LEAD TAKEN · +400 OVER C9A at the exact overtake moment](docs_dev/screenshot-duel-crown-v33.png)
 
 ![The Match Report with the telemetry scrubber over a same-seed score comparison](docs_dev/screenshot-results.png)
 
