@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { BoothSuite } from './App';
 import { MINIMAP, fitArena } from './game/arena';
+import { debriefStats } from './game/matchCard';
 
 const config = { event: 'GDC 2027', seed: 'C9-GDC27' };
 const pageUrl = 'https://example.com/skyline9/?seed=C9-GDC27&event=GDC+2027&booth=1';
@@ -65,5 +66,30 @@ describe('Booth Suite cabinet layout budget at 1280×800', () => {
     expect(headerWidth + controlsWidth + 2 * px(suite, 'gap')).toBeLessThan(px(card, 'width') - 2);
     const suiteHeight = px(compact, 'line-height') + 2 + 2 * px(rule('.card-h .booth-suite'), 'margin');
     expect(suiteHeight).toBeLessThanOrEqual(px(header, 'font-size') * 1.3);
+  });
+
+  it('attaches calibrated micro-meters to key Match Report debrief stats', () => {
+    const stats = debriefStats({
+      mode: 'challenge',
+      seedLabel: 'C9-GDC27',
+      score: 24500,
+      baseScore: 22100,
+      integrityBonus: 2400,
+      perfectHoldBonus: 0,
+      perfectHold: false,
+      survived: true,
+      rank: 'A',
+      relaysHeld: 2,
+      accuracy: 0.72,
+      timeSurvived: 60,
+      stats: { kills: 64, peakCombo: 18, locksBroken: 3, breachersCracked: 2, jammersCancelled: 1, shotsFired: 100, shotsHit: 72 },
+      timeline: [],
+      highlights: [],
+    } as never);
+    const byLabel = Object.fromEntries(stats.map((s) => [s.label, s]));
+    expect(byLabel['RELAYS HELD'].meter).toEqual({ kind: 'segments', filled: 2, total: 3 });
+    expect(byLabel['ACCURACY'].meter).toEqual({ kind: 'bar', frac: 0.72 });
+    expect(byLabel['PEAK COMBO'].meter).toEqual({ kind: 'bar', frac: 18 / 25 });
+    expect(byLabel['TIME'].meter).toEqual({ kind: 'bar', frac: 1 });
   });
 });

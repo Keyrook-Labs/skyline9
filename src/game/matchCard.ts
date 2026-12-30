@@ -19,10 +19,15 @@ export const CARD_QR = 164;
 
 export type CardTone = 'chalk' | 'blue' | 'mint' | 'amber' | 'crimson';
 
+export type StatMeter =
+  | { kind: 'segments'; filled: number; total: number }
+  | { kind: 'bar'; frac: number };
+
 export interface CardStat {
   label: string;
   value: string;
   tone: CardTone;
+  meter?: StatMeter;
 }
 
 export const ROMAN = ['', 'I', 'II', 'III'] as const;
@@ -37,15 +42,16 @@ export const headlineFor = (r: MatchResult): string =>
 
 /** The eight tactical stats on the on-screen Match Report. */
 export function debriefStats(r: MatchResult): CardStat[] {
+  const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
   return [
-    { label: 'RELAYS HELD', value: `${r.relaysHeld}/3`, tone: r.relaysHeld === 3 ? 'mint' : r.relaysHeld > 0 ? 'amber' : 'crimson' },
-    { label: 'PEAK COMBO', value: `×${r.stats.peakCombo}`, tone: 'amber' },
-    { label: 'ACCURACY', value: `${Math.round(r.accuracy * 100)}%`, tone: 'chalk' },
+    { label: 'RELAYS HELD', value: `${r.relaysHeld}/3`, tone: r.relaysHeld === 3 ? 'mint' : r.relaysHeld > 0 ? 'amber' : 'crimson', meter: { kind: 'segments', filled: r.relaysHeld, total: 3 } },
+    { label: 'PEAK COMBO', value: `×${r.stats.peakCombo}`, tone: 'amber', meter: { kind: 'bar', frac: clamp01(r.stats.peakCombo / 25) } },
+    { label: 'ACCURACY', value: `${Math.round(r.accuracy * 100)}%`, tone: 'chalk', meter: { kind: 'bar', frac: clamp01(r.accuracy) } },
     { label: 'HOSTILES DOWN', value: String(r.stats.kills), tone: 'chalk' },
     { label: 'LOCKS BROKEN // SMOKE', value: String(r.stats.locksBroken), tone: 'mint' },
     { label: 'BREACHERS CRACKED // FLASH', value: String(r.stats.breachersCracked), tone: 'blue' },
     { label: 'JAMS CUT', value: String(r.stats.jammersCancelled), tone: 'blue' },
-    { label: 'TIME', value: `${r.timeSurvived.toFixed(1)}s`, tone: r.survived ? 'mint' : 'crimson' },
+    { label: 'TIME', value: `${r.timeSurvived.toFixed(1)}s`, tone: r.survived ? 'mint' : 'crimson', meter: { kind: 'bar', frac: clamp01(r.timeSurvived / 60) } },
   ];
 }
 

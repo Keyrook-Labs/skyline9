@@ -1905,12 +1905,27 @@ export default function App() {
                 </div>
                 <div className="col-stats">
                   <div className="stat-grid">
-                    {debriefStats(result).map((s) => (
-                      <div key={s.label} className="stat">
-                        <span className="k">{s.label}</span>
-                        <span className={`v tone-${s.tone}`}>{s.value}</span>
-                      </div>
-                    ))}
+                    {debriefStats(result).map((s) => {
+                      const meter = s.meter;
+                      return (
+                        <div key={s.label} className="stat">
+                          <span className="k">{s.label}</span>
+                          <span className={`v tone-${s.tone}`}>{s.value}</span>
+                          {meter?.kind === 'segments' && (
+                            <span className={`stat-segs tone-${s.tone}`} aria-hidden="true">
+                              {Array.from({ length: meter.total }, (_, idx) => (
+                                <i key={idx} className={idx < meter.filled ? 'on' : ''} />
+                              ))}
+                            </span>
+                          )}
+                          {meter?.kind === 'bar' && (
+                            <span className={`stat-bar tone-${s.tone}`} aria-hidden="true">
+                              <i style={{ width: `${Math.round(meter.frac * 100)}%` }} />
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                   <ScanTile link={scanUrl(window.location.href, replayCode(), linkEventFor(config.event))} code={replayCode()} />
                 </div>
@@ -2072,7 +2087,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v3.7</div>
+        <div className="dev">v3.8</div>
       </footer>
     </div>
   );

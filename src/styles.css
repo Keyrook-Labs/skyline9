@@ -537,6 +537,17 @@ button.pace { text-align: left; }
 .stat { display: flex; flex-direction: column; gap: 3px; padding: 5px 0; border-bottom: 1px solid var(--line); }
 .stat .k { font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em; color: var(--dim); white-space: nowrap; }
 .stat .v { font-family: var(--mono); font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+.stat-segs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; height: 4px; margin-top: 2px; }
+.stat-segs i { display: block; border-radius: 1px; background: rgba(255, 255, 255, 0.1); }
+.stat-segs.tone-mint i.on { background: var(--mint); }
+.stat-segs.tone-amber i.on { background: var(--amber); }
+.stat-segs.tone-crimson i.on { background: var(--crimson); }
+.stat-bar { display: block; height: 3px; margin-top: 2px; border-radius: 1px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.stat-bar i { display: block; height: 100%; border-radius: 1px; background: var(--blue); }
+.stat-bar.tone-mint i { background: var(--mint); }
+.stat-bar.tone-amber i { background: var(--amber); }
+.stat-bar.tone-crimson i { background: var(--crimson); }
+.stat-bar.tone-chalk i { background: var(--chalk); }
 /* challenge QR: dark on white in both palettes, so any phone camera reads it */
 .scan { display: flex; align-items: center; gap: 16px; }
 .scan-qr { display: block; flex-shrink: 0; }
