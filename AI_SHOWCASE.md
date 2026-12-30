@@ -1,6 +1,6 @@
 # One seed, two pilots, three screens
 
-**SKYLINE 9 // RELAY OVERRIDE v3.7.0 · Category 3 Event Mini Game**
+**SKYLINE 9 // RELAY OVERRIDE v3.10.0 · Category 3 Event Mini Game · $1,000 Best AI-Powered Workflow Story**
 
 A second player should be able to walk up to the booth, take the first player's controls, face the same waves, and beat a flight they just watched. The crowd should see the lead change. Staff should be able to prepare the next seed with the venue Wi-Fi off. Each of those promises gave the coding agent something concrete to prove.
 
@@ -10,16 +10,16 @@ This case study is our entry for the **$1,000 Best AI-Powered Workflow Story** b
 
 | JetBrains Tool | Committed Evidence in Repo | Role in SKYLINE 9 |
 | --- | --- | --- |
-| **WebStorm / IntelliJ IDEA** | [`.idea/runConfigurations/`](.idea/runConfigurations/) (`Dev_Server`, `Run_Tests`, `Build_Pages`) + [`.idea/inspectionProfiles/Project_Default.xml`](.idea/inspectionProfiles/Project_Default.xml) | Strict `tsc --strict` verification, Vitest gutter runners, and offline GitHub Pages bundle checks. |
-| **Junie (AI Coding Agent) & MCP Server** | [`.junie/guidelines.md`](.junie/guidelines.md) + [`.junie/mcp/mcp.json`](.junie/mcp/mcp.json) + [`scripts/skyline9-mcp.mjs`](scripts/skyline9-mcp.mjs) | Enforced the `0`-byte diff invariant on `src/game/engine.ts`, fixed-step `1/60s` replay parity, QR Reed–Solomon round-trip proofs, and exposes 3 live headless simulation/QR/cup MCP tools to JetBrains Junie. |
+| **WebStorm / IntelliJ IDEA** | [`.idea/runConfigurations/`](.idea/runConfigurations/) (`Dev_Server`, `Run_Tests`, `Build_Pages`, `SKYLINE9_MCP_Server`) + [`.idea/inspectionProfiles/Project_Default.xml`](.idea/inspectionProfiles/Project_Default.xml) | Strict `tsc --strict` verification, Vitest gutter runners, MCP server launcher, and offline GitHub Pages bundle checks. |
+| **Junie (AI Coding Agent) & MCP Server** | [`.junie/guidelines.md`](.junie/guidelines.md) + [`.junie/mcp/mcp.json`](.junie/mcp/mcp.json) + [`scripts/skyline9-mcp.mjs`](scripts/skyline9-mcp.mjs) | Enforced the `0`-byte diff invariant on `src/game/engine.ts`, fixed-step `1/60s` replay parity, QR Reed–Solomon round-trip proofs, and exposes **4 live booth-engineering MCP tools** (`skyline9_simulate_seed`, `skyline9_verify_qr`, `skyline9_cup_bracket`, `skyline9_booth_readiness`) to JetBrains Junie. |
 | **JetBrains Air** | [`docs_dev/JETBRAINS_AI_WORKFLOW.md`](docs_dev/JETBRAINS_AI_WORKFLOW.md) | Split kiosk/renderer presentation, Staff Ops 4-Fan Mini-Cup bracket, and Crowd Wall `BroadcastChannel` sync across parallel reviewable sessions. |
 
 ```mermaid
 flowchart LR
-  J["Junie (.junie/guidelines.md)"] --> A["JetBrains Air Parallel Streams"]
-  A --> K["Kiosk Canvas & Booth Suite Launcher (0B engine.ts diff)"]
+  J["Junie (.junie/guidelines.md + 4-Tool MCP)"] --> A["JetBrains Air Parallel Streams"]
+  A --> K["Kiosk Canvas, Micro-Meters & Booth Suite Launcher (0B engine.ts diff)"]
   A --> B["3-Screen BroadcastChannel Sync & 4-Fan Mini-Cup Ops"]
-  K --> V["284/284 Vitest + Reed-Solomon QR Proof + 1280×800 Kiosk QA"]
+  K --> V["287/287 Vitest + Reed-Solomon QR Proof + 1280×800 Kiosk QA"]
   B --> V
 ```
 
@@ -77,6 +77,8 @@ The v3.6 polish makes `?screen=ops&demo=cup` self-contained for judging. An empt
 
 ![SKYLINE 9 v3.6.0 Booth Ops Console showing the Cup Demo Top 5, simulated kiosk relay integrity, and completed Mini-Cup bracket with telemetry](docs_dev/screenshot-ops-bracket-v36.png)
 
-## v3.7.0 · Booth Suite launcher
+## v3.7.0–v3.10.0 · Booth Suite Launcher, Tactical Micro-Meters & 4-Tool Junie MCP Server
 
-The Devpost cabinet link now gives judges direct access to the local same-seed Ghost Duel, Staff Ops Mini-Cup demo and Crowd Wall. The demo links open in new tabs on the cabinet’s event and seed. The Match Report repeats the launcher in its header, and the attract strip clears the tactical minimap at 1280×800. [Attract screen](docs_dev/screenshot-attract.png) · [Match Report](docs_dev/screenshot-results.png)
+- The Devpost cabinet link gives judges 1-click access to **`2P GHOST DUEL`**, **`4-FAN CUP OPS ↗`**, and **`CROWD WALL ↗`** directly from Attract and the Match Report header while keeping the tactical minimap clear at `1280×800`.
+- **v3.8.0 Match Report Tactical Micro-Meters:** Added calibrated visual bars (`RELAYS HELD` 3-segment bar, `PEAK COMBO` overdrive meter, `ACCURACY` precision bar, `TIME` survival bar) verified in [boothSuite.test.ts](src/boothSuite.test.ts) and [screenshot-results.png](docs_dev/screenshot-results.png).
+- **v3.9.0–v3.10.0 4-Tool Zero-Dependency Junie MCP Server (`.junie/mcp/mcp.json` → `scripts/skyline9-mcp.mjs`):** Exposes `skyline9_simulate_seed`, `skyline9_verify_qr`, `skyline9_cup_bracket`, and **`skyline9_booth_readiness`** (proving 2x bit-exact `45,813` / `S+` replay parity + ISO 18004 QR version 5 + 3-match cup seeding). `tsc --strict` immediately caught both a nullable `MatchResult` check and `Record<'final' | 'sf1' | 'sf2', CupMatch>` key count before bundling (`287/287` Vitest PASS, **`0` bytes diff** on `src/game/engine.ts`).

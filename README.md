@@ -4,7 +4,7 @@
 
 **Judging?** [`JUDGE.md`](JUDGE.md) is the 30-second path. [`AI_SHOWCASE.md`](AI_SHOWCASE.md) is the AI workflow story.
 
-**Version 3.9.0 · Wave 21 (`287/287` Vitest PASS · `0` bytes diff on `src/game/engine.ts`)**
+**Version 3.10.0 · Wave 24 (`287/287` Vitest PASS · `0` bytes diff on `src/game/engine.ts`)**
 
 A 60-second top-down tactical reflex arcade game built for a **Cloud9 fan booth** at GDC or an esports LAN. Entry for the Cloud9 x JetBrains *Sky's The Limit* Hackathon 2026, Category 3 (Event Mini Game).
 
@@ -14,9 +14,9 @@ You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
 
-## What's new in v3.7.0–v3.9.0 · JetBrains Junie MCP Server, Booth Suite Launcher & Match Report Micro-Meters
+## What's new in v3.7.0–v3.10.0 · 4-Tool JetBrains Junie MCP Server, Booth Suite Launcher & Match Report Micro-Meters
 
-- **Native JetBrains Junie MCP Server (`.junie/mcp/mcp.json` → `scripts/skyline9-mcp.mjs`).** Zero-dependency JSON-RPC 2.0 stdio MCP server exposing `skyline9_simulate_seed`, `skyline9_verify_qr`, and `skyline9_cup_bracket` directly inside WebStorm / Rider / JetBrains Junie while preserving **`0` bytes diff on `src/game/engine.ts`**.
+- **4-Tool Native JetBrains Junie MCP Server (`.junie/mcp/mcp.json` → `scripts/skyline9-mcp.mjs`).** Zero-dependency JSON-RPC 2.0 stdio MCP server exposing `skyline9_simulate_seed`, `skyline9_verify_qr`, `skyline9_cup_bracket`, and **`skyline9_booth_readiness`** (proving 2x bit-exact `45,813` / `S+` replay parity + ISO 18004 QR version 5 + 3-match cup seeding) directly inside WebStorm / Rider / JetBrains Junie while preserving **`0` bytes diff on `src/game/engine.ts`**.
 - **1-Click Booth Suite Launcher & Match Report Tactical Micro-Meters.** Instant `2P GHOST DUEL`, `4-FAN CUP OPS ↗`, and `CROWD WALL ↗` launchers right on the Attract screen and Match Report header, plus calibrated visual gauges (`RELAYS HELD` 3-segment bar, `PEAK COMBO`, `ACCURACY`, `TIME`) at `1280×800`.
 
 ![SKYLINE 9 v3.7+ Attract screen with 1-click Booth Suite launcher (2P GHOST DUEL, 4-FAN CUP OPS, CROWD WALL) cleanly positioned above the tactical minimap at 1280×800](docs_dev/screenshot-attract.png)
