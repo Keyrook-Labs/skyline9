@@ -14,6 +14,18 @@ You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
 
+## Visual Showcase (Zero-Wi-Fi 3-Screen Cloud9 GDC Booth OS)
+
+| Kiosk Attract + 1-Click Booth Suite (`?booth=1`) | Match Report Micro-Meters + Playable QR |
+| :---: | :---: |
+| ![SKYLINE 9 Attract screen with 1-click Booth Suite launcher](docs_dev/screenshot-attract.png) | ![SKYLINE 9 Match Report with calibrated micro-meters, 60s telemetry and ISO 18004 QR](docs_dev/screenshot-results.png) |
+| Instant drop-in from deterministic autopilot + 1-click `2P GHOST DUEL`, `4-FAN CUP OPS ↗`, and `CROWD WALL ↗`. | Calibrated Relays/Combo/Accuracy/Time micro-meters, 60s telemetry scrubber, and **playable** phone QR handoff on the exact same seed. |
+
+| 4-Fan GDC Mini-Cup Overhead Wall (`?screen=spectator&demo=cup`) | Booth Staff Ops Crowned Bracket (`?screen=ops&demo=cup`) |
+| :---: | :---: |
+| ![Overhead Crowd Wall live 4-Fan Mini-Cup bracket](docs_dev/screenshot-minicup-wall-v34.png) | ![Booth Staff Ops crowned 4-Fan Mini-Cup bracket with Poster PNG and Recap export](docs_dev/screenshot-ops-cup-v35.png) |
+| Jumbotron score, live holographic `#1` ghost pace bar, relay pillars, and live Grand Final bracket over `BroadcastChannel`. | Enter 4 fan tags (`S1–S4`), run SF1/SF2/Final offline, and export `POSTER (.PNG)` (`1200×675`), `RECAP (.MD)`, or Top-5 CSV. |
+
 ## What's new in v3.7.0–v3.10.0 · 4-Tool JetBrains Junie MCP Server, Booth Suite Launcher & Match Report Micro-Meters
 
 - **4-Tool Native JetBrains Junie MCP Server (`.junie/mcp/mcp.json` → `scripts/skyline9-mcp.mjs`).** Zero-dependency JSON-RPC 2.0 stdio MCP server exposing `skyline9_simulate_seed`, `skyline9_verify_qr`, `skyline9_cup_bracket`, and **`skyline9_booth_readiness`** (proving 2x bit-exact `45,813` / `S+` replay parity + ISO 18004 QR version 5 + 3-match cup seeding) directly inside WebStorm / Rider / JetBrains Junie while preserving **`0` bytes diff on `src/game/engine.ts`**.
