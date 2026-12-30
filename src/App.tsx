@@ -555,15 +555,25 @@ function ScanTile({ link, code }: { link: string; code: string }) {
   );
 }
 
-/** Quick-open links to the booth's other screens. Shown on the attract screen and the report, never mid-run. */
-function BoothLinks({ config }: { config: BoothConfig }) {
+/** Launch the local duel or open a Mini-Cup demo for the current booth. */
+export function BoothSuite({ pageUrl, config, compact = false, onDuel }: {
+  pageUrl: string;
+  config: BoothConfig;
+  compact?: boolean;
+  onDuel?: () => void;
+}) {
   return (
-    <nav className="booth-links" aria-label="Booth screens" onPointerDown={(e) => e.stopPropagation()}>
-      <a href={screenUrl(window.location.href, 'spectator', config)} target="_blank" rel="noopener" title="Open the overhead Spectator Wall">
-        WALL
+    <nav className="booth-suite" aria-label="Booth Suite" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+      {onDuel && (
+        <button type="button" onClick={onDuel} title="Play a local two-player duel on the same seed">
+          {compact ? '2P DUEL' : '2P GHOST DUEL'}
+        </button>
+      )}
+      <a href={screenUrl(pageUrl, 'ops', config, { demo: 'cup' })} target="_blank" rel="noopener" title="Open the 4-Fan Mini-Cup Staff Ops demo in a new tab">
+        {compact ? 'CUP OPS ↗' : '4-FAN CUP OPS ↗'}
       </a>
-      <a href={screenUrl(window.location.href, 'ops', config)} target="_blank" rel="noopener" title="Open the Booth Staff Ops console">
-        OPS
+      <a href={screenUrl(pageUrl, 'spectator', config, { demo: 'cup' })} target="_blank" rel="noopener" title="Open the Overhead Crowd Wall demo in a new tab">
+        CROWD WALL ↗
       </a>
     </nav>
   );
@@ -1380,15 +1390,16 @@ export default function App() {
 
   // ---------------------------------------------------------------- keyboard
   useEffect(() => {
+    const isActionControl = (target: EventTarget | null) =>
+      target instanceof HTMLElement && target.matches('.booth-suite :is(button, a), .clutch-strip button');
     const onDown = (e: KeyboardEvent) => {
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       lastActivity.current = performance.now();
       audioRef.current.unlock();
       const scr = screenRef.current;
-      if (e.defaultPrevented || (scr === 'results' && (key === ' ' || key === 'Enter') &&
-        e.target instanceof HTMLButtonElement && e.target.closest('.clutch-strip'))) return;
+      if (e.defaultPrevented || key === 'Tab' || ((key === ' ' || key === 'Enter') && isActionControl(e.target))) return;
       if (key === ' ' || key === 'Enter' || key.startsWith('Arrow')) e.preventDefault();
-      // never let a focused dock button or booth link swallow Space / Enter
+      // Keep gameplay shortcuts from activating a focused dock button.
       const focused = document.activeElement;
       if (focused instanceof HTMLButtonElement || focused instanceof HTMLAnchorElement) focused.blur();
       if (scr === 'results') {
@@ -1426,9 +1437,7 @@ export default function App() {
     };
     const onUp = (e: KeyboardEvent) => {
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      if (key === ' ' && !(screenRef.current === 'results' && e.target instanceof HTMLButtonElement && e.target.closest('.clutch-strip'))) {
-        e.preventDefault();
-      }
+      if (key === ' ' && !isActionControl(e.target)) e.preventDefault();
       input.current.keys.delete(key);
     };
     const onBlur = () => {
@@ -1705,10 +1714,6 @@ export default function App() {
                   <span className="k">OPEN PLAY</span>
                   <span className="v">RANDOM WAVES</span>
                 </button>
-                <button className="duel-start" onClick={() => startDuel()} title="2-Player Pass-and-Play Booth Duel on the exact same seed">
-                  <span className="k">2P BOOTH DUEL</span>
-                  <span className="v">P1 VS P2 GHOST</span>
-                </button>
                 {!touchOn && (
                   <span className="hint">
                     <kbd>N</kbd> SWITCH
@@ -1806,6 +1811,9 @@ export default function App() {
                 </ul>
               </div>
             </aside>
+            <div className="booth-tab">
+              <BoothSuite pageUrl={window.location.href} config={config} onDuel={() => startDuel()} />
+            </div>
           </div>
         )}
 
@@ -1833,6 +1841,7 @@ export default function App() {
                   ? 'HOLD 3 RELAYS FOR 60s · LEFT THUMB MOVE · FIRE · SMOKE · FLASH'
                   : 'HOLD 3 RELAYS FOR 60s · WASD MOVE · LMB RAILSHOT · SPACE SMOKE · E FLASH'}
               </div>
+              <BoothSuite pageUrl={window.location.href} config={config} onDuel={() => startDuel()} />
             </div>
           </div>
         )}
@@ -1852,7 +1861,7 @@ export default function App() {
                 <span className="dim">
                   {MODE_NAMES[result.mode]} {result.seedLabel}
                 </span>
-                <BoothLinks config={config} />
+                <BoothSuite pageUrl={window.location.href} config={config} compact onDuel={duel ? undefined : () => startDuel()} />
                 <span className={`verdict ${result.survived ? 'ok' : 'bad'}`}>
                   {result.survived ? (result.perfectHold ? 'ZERO-BREACH PERFECT HOLD' : 'CLUTCH SURVIVED') : 'RELAY NETWORK OVERRUN'}
                 </span>
@@ -2003,11 +2012,6 @@ export default function App() {
             </div>
           </div>
         )}
-        {attract && (
-          <div className="booth-tab">
-            <BoothLinks config={config} />
-          </div>
-        )}
       </main>
 
       <footer className="dock">
@@ -2068,7 +2072,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v3.6</div>
+        <div className="dev">v3.7</div>
       </footer>
     </div>
   );

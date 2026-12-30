@@ -156,6 +156,13 @@ describe('booth config', () => {
     expect([screenFlag('?screen=spectator&demo=1'), screenFlag('?screen=ops')]).toEqual(['spectator', 'ops']);
     for (const q of ['', '?screen=', '?screen=OPS', '?screen=wall', '?booth=1']) expect(screenFlag(q), q).toBeNull();
   });
+
+  it.each(['ops', 'spectator'] as const)('opens the %s Cup demo with the current event and seed', (screen) => {
+    const kiosk = 'https://keyrook-labs.github.io/skyline9/?seed=OLD&event=OLD&booth=1&warm=48&preview=results#cabinet';
+    const link = screenUrl(kiosk, screen, GDC, { demo: 'cup' });
+    expect(link).toBe(`https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027&screen=${screen}&demo=cup`);
+    expect(configFromSearch(new URL(link).search)).toEqual(GDC);
+  });
 });
 
 // -------------------------------------------------------------------- feed

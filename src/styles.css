@@ -334,7 +334,7 @@ button.pace { text-align: left; }
 .booth-prompt {
   position: absolute;
   /* sits just above the canvas minimap however the 16:9 arena is letterboxed */
-  bottom: calc(max(15%, (100% - 56.25vw) / 2 + 8.4375vw) + 4px);
+  bottom: calc(max(15%, (100% - 56.25vw) / 2 + 8.4375vw) + 8px);
   left: 50%;
   display: flex;
   flex-direction: column;
@@ -786,17 +786,30 @@ button.pace { text-align: left; }
 .padind.on { visibility: visible; }
 .led { width: 6px; height: 6px; background: var(--faint); }
 .led.on { background: var(--mint); }
-.dev { display: flex; align-items: center; min-width: 0; overflow: hidden; flex-shrink: 1; padding: 0 8px; border-left: 1px solid var(--line); font-size: 9px; letter-spacing: 0.1em; color: var(--faint); white-space: nowrap; }
-.is-kiosk .dev { display: none; }
+.dev { display: flex; align-items: center; flex: none; padding: 0 8px; border-left: 1px solid var(--line); font-size: 9px; letter-spacing: 0.1em; color: var(--dim); white-space: nowrap; }
 
-/* quick links to the Spectator Wall and Ops console: on the attract screen and the report, never in the dock */
-.booth-links { display: flex; gap: 4px; font-family: var(--mono); }
-.booth-links a { padding: 0 8px; border: 1px solid var(--line); font-size: 9px; font-weight: 700; letter-spacing: 0.16em; line-height: 18px; color: var(--dim); text-decoration: none; background: rgba(10, 13, 18, 0.86); }
-.booth-links a:hover { border-color: var(--blue); color: var(--chalk); }
-.booth-links a:focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
+/* Booth Suite shortcuts share the cabinet's bracketed broadcast controls. */
+.booth-suite { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; font-family: var(--mono); cursor: default; }
+.booth-suite > :is(button, a) {
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--floor);
+  color: var(--blue);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 26px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.booth-suite > button { border-color: var(--amber); color: var(--amber); }
+.booth-suite > :is(button, a):hover { border-color: currentColor; background: var(--carbon); }
+.booth-suite > :is(button, a):focus-visible { outline: 1px solid var(--blue); outline-offset: 2px; }
 .booth-tab { position: absolute; right: 8px; bottom: 6px; cursor: default; }
-/* negative margin: the report header keeps its height */
-.card-h .booth-links { margin: -4px 0; }
+/* Fit the compact controls within the existing report header height. */
+.card-h .booth-suite { margin: -4px 0; }
+.card-h .booth-suite > :is(button, a) { padding: 0 8px; font-size: 9px; line-height: 20px; }
 
 @keyframes blink {
   50% { opacity: 0; }
@@ -1015,6 +1028,7 @@ html:has(.cab.is-touch) body { overscroll-behavior: none; }
   .cab.is-touch .results { display: block; }
   .cab.is-touch .card { width: 100%; height: 100%; overflow: hidden auto; overscroll-behavior: contain; border-width: 2px 0 0; touch-action: pan-y; }
   .cab.is-touch .card-h { position: sticky; top: 0; z-index: 2; flex-wrap: wrap; gap: 4px 12px; padding: 8px 12px; background: #1a2333; font-size: 10px; letter-spacing: 0.1em; }
+  .cab.is-touch .card-h .booth-suite { margin: 0; }
   .cab.is-touch .card-b { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.5fr) minmax(0, 1fr); }
   .cab.is-touch .card-b > div { padding: 10px; }
   .cab.is-touch .rank { height: 92px; }
@@ -1105,9 +1119,6 @@ html:has(.cab.is-touch) body { overscroll-behavior: none; }
 .is-a11y .tl-tick.tick-jamCut { fill: #e69f00; }
 .is-a11y .tl-key.tick-jamCut::before { background: #e69f00; }
 /* 2P Booth Duel styles */
-.modes button.duel-start { border-color: var(--amber); background: rgba(var(--amber-rgb), 0.12); }
-.modes button.duel-start .k { color: var(--amber); }
-.modes button.duel-start:hover { border-color: var(--chalk); background: rgba(var(--amber-rgb), 0.2); }
 .duel-banner { display: flex; align-items: center; gap: 14px; padding: 7px 18px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em; white-space: nowrap; overflow: hidden; }
 .duel-banner.handoff { background: rgba(var(--amber-rgb), 0.14); border-bottom-color: var(--amber); }
 .duel-banner.handoff .db-k { color: var(--amber); font-weight: 800; }

@@ -1,10 +1,27 @@
 # One seed, two pilots, three screens
 
-**SKYLINE 9 // RELAY OVERRIDE v3.6.0 · Wave 18 · Category 3 Event Mini Game**
+**SKYLINE 9 // RELAY OVERRIDE v3.7.0 · Category 3 Event Mini Game**
 
 A second player should be able to walk up to the booth, take the first player's controls, face the same waves, and beat a flight they just watched. The crowd should see the lead change. Staff should be able to prepare the next seed with the venue Wi-Fi off. Each of those promises gave the coding agent something concrete to prove.
 
 This case study is our entry for the **$1,000 Best AI-Powered Workflow Story** bonus. It follows the December 29 update's request for prompts, catches, and decisions from the build. [Tell Your AI Story](https://cloud9.devpost.com/updates/47942-tell-your-ai-story) · [Official rules](https://cloud9.devpost.com/rules)
+
+## JetBrains Tool Matrix & Verification Pipeline
+
+| JetBrains Tool | Committed Evidence in Repo | Role in SKYLINE 9 |
+| --- | --- | --- |
+| **WebStorm / IntelliJ IDEA** | [`.idea/runConfigurations/`](.idea/runConfigurations/) (`Dev_Server`, `Run_Tests`, `Build_Pages`) + [`.idea/inspectionProfiles/Project_Default.xml`](.idea/inspectionProfiles/Project_Default.xml) | Strict `tsc --strict` verification, Vitest gutter runners, and offline GitHub Pages bundle checks. |
+| **Junie (AI Coding Agent)** | [`.junie/guidelines.md`](.junie/guidelines.md) + [`AGENTS.md`](AGENTS.md) | Enforced the `0`-byte diff invariant on `src/game/engine.ts`, fixed-step `1/60s` replay parity, QR Reed–Solomon round-trip proofs, and `1280×800` kiosk fit. |
+| **JetBrains Air** | [`docs_dev/JETBRAINS_AI_WORKFLOW.md`](docs_dev/JETBRAINS_AI_WORKFLOW.md) | Split kiosk/renderer presentation, Staff Ops 4-Fan Mini-Cup bracket, and Crowd Wall `BroadcastChannel` sync across parallel reviewable sessions. |
+
+```mermaid
+flowchart LR
+  J["Junie (.junie/guidelines.md)"] --> A["JetBrains Air Parallel Streams"]
+  A --> K["Kiosk Canvas & Booth Suite Launcher (0B engine.ts diff)"]
+  A --> B["3-Screen BroadcastChannel Sync & 4-Fan Mini-Cup Ops"]
+  K --> V["284/284 Vitest + Reed-Solomon QR Proof + 1280×800 Kiosk QA"]
+  B --> V
+```
 
 ## The prompts we worked from
 
@@ -59,3 +76,7 @@ The Wave 16–18 releases added a four-fan bracket across the kiosk, Staff Ops a
 The v3.6 polish makes `?screen=ops&demo=cup` self-contained for judging. An empty event ladder gets a labeled Top 5 from the completed bracket, with CSV export and simulated accuracy and combos. The kiosk panel previews relay integrity until a real kiosk connects. The bracket shows completed matches, peak run and final margin, and the cabinet HUD reads `v3.6`. [Preview and telemetry specs](src/game/cup.test.ts)
 
 ![SKYLINE 9 v3.6.0 Booth Ops Console showing the Cup Demo Top 5, simulated kiosk relay integrity, and completed Mini-Cup bracket with telemetry](docs_dev/screenshot-ops-bracket-v36.png)
+
+## v3.7.0 · Booth Suite launcher
+
+The Devpost cabinet link now gives judges direct access to the local same-seed Ghost Duel, Staff Ops Mini-Cup demo and Crowd Wall. The demo links open in new tabs on the cabinet’s event and seed. The Match Report repeats the launcher in its header, and the attract strip clears the tactical minimap at 1280×800. [Attract screen](docs_dev/screenshot-attract.png) · [Match Report](docs_dev/screenshot-results.png)
