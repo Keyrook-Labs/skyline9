@@ -10,6 +10,7 @@
  */
 import { RELAYS } from './arena';
 import { challengePartition, challengeUrl, runCode, sanitizeSeedCode, scanUrl } from './challenge';
+import { CUP_MATCH_IDS, createBoothCup, isCupMatchId, launchCupMatch, parseCupBroadcast, recordCupResult, type BoothCupState, type CupMatchId } from './cup';
 import { ACT_NAMES, formatPoints, paceTarget, rankFor } from './engine';
 import { cleanDuelTag, DEFAULT_P1_TAG, DEFAULT_P2_TAG, parseDuelBroadcast, type DuelBroadcast } from './duel';
 import { liveSplit, type Ghost, type SplitStatus } from './ghost';
@@ -30,6 +31,7 @@ import type { Act, GameConfig, GameEvent, GameState, Rank, RelayId, RunMode } fr
 export const BOOTH_CHANNEL = 'skyline9.booth.v1';
 /** localStorage fallback mailbox. (The `skyline9.booth.v1` storage key is the retired v1 ladder.) */
 export const MAILBOX_KEY = 'skyline9.booth.mailbox.v1';
+export const CUP_STORAGE_KEY = 'skyline9.booth.cup.v1';
 const PROTOCOL = 1;
 /** Snapshot cadence while a run or the attract demo is moving: ~10 Hz. */
 export const SNAPSHOT_MS = 100;
@@ -106,11 +108,10 @@ export function configUrl(pageUrl: string, config: BoothConfig): string {
 }
 
 /** A Spectator Wall or Ops link for this booth's event and seed. */
-export function screenUrl(pageUrl: string, screen: BoothScreenName, config: BoothConfig, { demo = false }: { demo?: boolean | 'duel' } = {}): string {
+export function screenUrl(pageUrl: string, screen: BoothScreenName, config: BoothConfig, { demo = false }: { demo?: boolean | 'duel' | 'cup' } = {}): string {
   const url = new URL(challengeUrl(pageUrl, config.seed, linkEventFor(config.event)));
   url.searchParams.set('screen', screen);
-  if (demo === 'duel') url.searchParams.set('demo', 'duel');
-  else if (demo) url.searchParams.set('demo', '1');
+  if (demo) url.searchParams.set('demo', demo === true ? '1' : demo);
   return url.toString();
 }
 
@@ -228,6 +229,8 @@ export interface BoothSnapshot {
   result: { rank: Rank; survived: boolean; headline: string } | null;
   /** Present when the kiosk is running a 2-Player Pass-and-Play Booth Duel. */
   duel?: DuelBroadcast | null;
+  /** The shared Mini-Cup bracket, including between kiosk runs. */
+  cup?: BoothCupState | null;
 }
 
 export interface SnapshotInput {
@@ -243,6 +246,7 @@ export interface SnapshotInput {
   autopilot: boolean;
   paused?: boolean;
   duel?: DuelBroadcast | null;
+  cup?: BoothCupState | null;
 }
 
 export function boothSnapshot(i: SnapshotInput): BoothSnapshot {
@@ -284,6 +288,7 @@ export function boothSnapshot(i: SnapshotInput): BoothSnapshot {
     ladder: i.ladder.slice(0, BOARD_SIZE).map(({ tag, score, rank }) => ({ tag, score, rank })),
     result: result && { rank: result.rank, survived: result.survived, headline: headlineFor(result) },
     ...(duel ? { duel: { ...duel } } : {}),
+    ...(i.cup !== undefined ? { cup: i.cup } : {}),
   };
 }
 
@@ -297,6 +302,8 @@ export type BoothMessage =
   | { type: 'SET_CONFIG'; from: string; config: BoothConfig }
   | { type: 'TRIGGER_ATTRACT'; from: string }
   | { type: 'START_DUEL'; from: string; p1Tag?: string; p2Tag?: string }
+  | { type: 'CUP_SYNC'; from: string; cup: BoothCupState }
+  | { type: 'CUP_LAUNCH'; from: string; kiosk: string; cup: BoothCupState; matchId: CupMatchId; expectedAt: number | null }
   | { type: 'CLEAR_LADDER'; from: string; partition: string };
 
 type Obj = Record<string, unknown>;
@@ -363,6 +370,8 @@ function parseSnapshot(v: unknown): BoothSnapshot | null {
     duel = parseDuelBroadcast(v.duel);
     if (!duel) return null;
   }
+  const cup = v.cup == null ? v.cup : parseCupBroadcast(v.cup);
+  if (v.cup != null && !cup) return null;
   return {
     config: normalizeConfig(v.config.event, v.config.seed),
     pending: v.pending,
@@ -385,6 +394,7 @@ function parseSnapshot(v: unknown): BoothSnapshot | null {
     ladder,
     result,
     ...(duel ? { duel } : {}),
+    ...(cup !== undefined ? { cup } : {}),
   };
 }
 
@@ -404,6 +414,18 @@ export function parseBoothMessage(raw: unknown): BoothMessage | null {
         p1Tag: cleanDuelTag(raw.p1Tag, DEFAULT_P1_TAG),
         p2Tag: cleanDuelTag(raw.p2Tag, DEFAULT_P2_TAG),
       };
+    case 'CUP_SYNC': {
+      const cup = parseCupBroadcast(raw.cup);
+      return cup ? { type: raw.type, from, cup } : null;
+    }
+    case 'CUP_LAUNCH': {
+      const { kiosk, matchId, expectedAt } = raw;
+      const cup = parseCupBroadcast(raw.cup);
+      if (!cup || !isCupMatchId(matchId) || !isText(kiosk, 40) || !kiosk) return null;
+      if (expectedAt !== null && (!isNum(expectedAt) || !Number.isSafeInteger(expectedAt) || expectedAt < 0)) return null;
+      if (launchCupMatch(cup, matchId) === cup) return null;
+      return { type: raw.type, from, kiosk, cup, matchId, expectedAt };
+    }
     case 'SET_CONFIG':
       return isObj(raw.config) ? { type: 'SET_CONFIG', from, config: normalizeConfig(raw.config.event, raw.config.seed) } : null;
     case 'CLEAR_LADDER':
@@ -416,6 +438,47 @@ export function parseBoothMessage(raw: unknown): BoothMessage | null {
     default:
       return null;
   }
+}
+
+/** Read the last validated bracket even when the kiosk is offline or a screen just joined. */
+export function loadBoothCup(store: Pick<KeyValueStore, 'getItem'>): BoothCupState | null {
+  try {
+    const raw = store.getItem(CUP_STORAGE_KEY);
+    return raw === null ? null : parseCupBroadcast(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+/** Persist bracket transitions separately from the high-frequency storage mailbox. */
+export function saveBoothCup(store: KeyValueStore, cup: BoothCupState): void {
+  try {
+    if (newestCup(loadBoothCup(store), cup) === cup) store.setItem(CUP_STORAGE_KEY, JSON.stringify(cup));
+  } catch {
+    /* live delivery still works when persistence is blocked */
+  }
+}
+
+/** Keep a delayed kiosk snapshot from superseding a newer bracket transition. */
+export function newestCup(current: BoothCupState | null, next: BoothCupState | null | undefined): BoothCupState | null {
+  return next && (!current || next.updatedAt > current.updatedAt) ? next : current;
+}
+
+/** Resolve a Staff Ops request against the kiosk's current bracket revision. */
+export function acceptCupLaunch(current: BoothCupState | null, request: Extract<BoothMessage, { type: 'CUP_LAUNCH' }>, now: number): BoothCupState | null {
+  if ((current?.updatedAt ?? null) !== request.expectedAt) return null;
+  const started = current && CUP_MATCH_IDS.some((id) => current.matches[id].status === 'live' || current.matches[id].status === 'done');
+  const cup = started ? current : createBoothCup(request.cup.seeds, request.cup.seed, current?.updatedAt);
+  const next = launchCupMatch(cup, request.matchId, now);
+  return next === cup ? null : next;
+}
+
+/** Settle only the exact bracket revision and pilot pairing launched on the kiosk. */
+export function settleCupDuel(cup: BoothCupState | null, revision: number | null, duel: DuelBroadcast | null, now: number): BoothCupState | null {
+  if (!cup?.activeMatchId || cup.updatedAt !== revision || duel?.stage !== 'decided' || duel.p1Score === null || duel.p2Score === null) return null;
+  const match = cup.matches[cup.activeMatchId];
+  if (match.p1Tag !== duel.p1Tag || match.p2Tag !== duel.p2Tag) return null;
+  return recordCupResult(cup, match.id, duel.p1Score, duel.p2Score, now);
 }
 
 // --------------------------------------------------------------- transport

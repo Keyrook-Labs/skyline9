@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DEMO_HOLD, DEMO_WARM, advanceDemo, createDemo, demoLadder, demoSnapshot } from './boothDemo';
+import { DEMO_HOLD, DEMO_WARM, advanceDemo, createDemo, demoLadder, demoSnapshot, spectatorDemoMode } from './boothDemo';
 import {
   BOOTH_CHANNEL,
+  CUP_STORAGE_KEY,
   FEED_MAX,
   HEARTBEAT_MS,
   HIDDEN_STALE_MS,
@@ -11,6 +12,7 @@ import {
   NO_KIOSK,
   SNAPSHOT_MS,
   STALE_MS,
+  acceptCupLaunch,
   boothSnapshot,
   browserBoothEnv,
   calloutFor,
@@ -28,7 +30,9 @@ import {
   kioskUrl,
   ladderCsv,
   linkEventFor,
+  loadBoothCup,
   mobileUrl,
+  newestCup,
   normalizeConfig,
   openBoothLink,
   parseBoothMessage,
@@ -37,9 +41,11 @@ import {
   recordFeed,
   relayTone,
   sameConfig,
+  saveBoothCup,
   scoreCaption,
   screenFlag,
   screenUrl,
+  settleCupDuel,
   splitBar,
   type BoothEnv,
   type BoothLink,
@@ -50,6 +56,8 @@ import {
   type StorageChange,
 } from './boothSync';
 import { PUBLIC_PLAY_URL, challengeSeed, runCode } from './challenge';
+import { createBoothCup } from './cup';
+import { createDuel, finishP1, finishP2, startP2, toDuelBroadcast } from './duel';
 import { DT, botInput, createGame, makeConfig, simulate, step } from './engine';
 import { ghostFor, scoreTrace } from './ghost';
 import {
@@ -374,6 +382,23 @@ describe('booth link transport', () => {
     expect(wall.heard).toEqual([{ type: 'BYE', from: 'kiosk-a' }]);
   });
 
+  it.each(['broadcast-channel', 'local-storage'] as const)('delivers the targeted Cup launch and bracket update over %s', async (transport) => {
+    const tab = storageHub();
+    const kiosk = link(transport === 'broadcast-channel' ? bc : tab());
+    const ops = link(transport === 'broadcast-channel' ? bc : tab());
+    const wall = link(transport === 'broadcast-channel' ? bc : tab());
+    const request = { type: 'CUP_LAUNCH', from: 'ops', kiosk: 'kiosk-a', cup: createBoothCup([], 'C9-GDC27'), matchId: 'sf2', expectedAt: null } as const;
+    ops.l.post(request);
+    if (transport === 'broadcast-channel') await delivered();
+    expect(kiosk.heard).toEqual([request]);
+    const live = acceptCupLaunch(null, request, 100)!;
+    kiosk.l.post({ type: 'CUP_SYNC', from: 'kiosk-a', cup: live });
+    kiosk.l.post(stateMsg(boothSnapshot(input({ cup: live }))));
+    if (transport === 'broadcast-channel') await delivered();
+    expect(ops.heard).toEqual(wall.heard.slice(1));
+    expect(ops.heard).toMatchObject([{ type: 'CUP_SYNC', cup: live }, { type: 'STATE', snapshot: { cup: live } }]);
+  });
+
   it('stops listening once unsubscribed or closed, and posting after close is harmless', async () => {
     const a = link(bc);
     const b = link(bc);
@@ -428,6 +453,59 @@ describe('booth link transport', () => {
       const src = readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
       expect(src, path).not.toMatch(/\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|RTCPeerConnection|importScripts/);
     }
+  });
+});
+
+describe('booth Cup synchronization', () => {
+  const cup = createBoothCup(['KAI', 'ZOE', 'MKO', 'RIN'], 'C9-GDC27');
+  const request = { type: 'CUP_LAUNCH', from: 'ops', kiosk: 'kiosk-a', cup, matchId: 'sf1', expectedAt: null } as const;
+
+  it('validates Cup messages and optional snapshot brackets, including older snapshots', () => {
+    expect(parseBoothMessage(wire(request))).toEqual(request);
+    for (const patch of [{ matchId: 'final' }, { matchId: 'semis' }, { kiosk: '' }, { expectedAt: -2 }, { cup: {} }]) {
+      expect(parseBoothMessage({ ...wire(request), ...patch })).toBeNull();
+    }
+    expect(parseBoothMessage({ v: 1, type: 'CUP_SYNC', from: 'ops', cup: { ...cup, championTag: 'RIN' } })).toBeNull();
+    for (const value of [undefined, null, cup]) {
+      const snapshot = boothSnapshot(input({ cup: value }));
+      expect(parseBoothMessage(wire(stateMsg(snapshot)))).toEqual(stateMsg(snapshot));
+    }
+    const invalid = { ...boothSnapshot(input()), cup: { ...cup, activeMatchId: 'sf1' } };
+    expect(parseBoothMessage({ v: 1, type: 'STATE', from: 'kiosk-a', seq: 1, snapshot: invalid })).toBeNull();
+  });
+
+  it('completes just the matching decided duel and rejects double launches and results after reset', () => {
+    const live = acceptCupLaunch(null, request, 100)!;
+    const { p1Tag, p2Tag } = live.matches.sf1;
+    expect([p1Tag, p2Tag, live.seed, live.activeMatchId]).toEqual(['KAI', 'ZOE', 'C9-GDC27', 'sf1']);
+    expect(acceptCupLaunch(live, request, 101)).toBeNull();
+    const run = simulate(match, botInput);
+    const handoff = finishP1(createDuel({ mode: 'challenge', seed: SEED, seedLabel: live.seed, p1Tag: p1Tag!, p2Tag: p2Tag! }), run);
+    const decided = toDuelBroadcast(finishP2(startP2(handoff), run))!;
+    expect(settleCupDuel(live, live.updatedAt, { ...decided, p1Tag: 'XYZ' }, 110)).toBeNull();
+    expect(settleCupDuel(live, live.updatedAt, toDuelBroadcast(handoff), 110)).toBeNull();
+    const reset = createBoothCup([], live.seed, 105);
+    expect(settleCupDuel(reset, live.updatedAt, decided, 110)).toBeNull();
+    expect(acceptCupLaunch(reset, { ...request, expectedAt: 0 }, 110)).toBeNull();
+    expect(settleCupDuel(live, live.updatedAt, decided, 110)).toMatchObject({
+      activeMatchId: null,
+      updatedAt: 110,
+      matches: { sf1: { p1Score: run.score, p2Score: run.score, winnerTag: 'KAI', status: 'done' }, final: { p1Tag: 'KAI', status: 'waiting' } },
+    });
+  });
+
+  it('persists the newest validated bracket for late joiners and reloads', () => {
+    const store = memoryStore();
+    const live = acceptCupLaunch(null, request, 100)!;
+    expect(loadBoothCup(store)).toBeNull();
+    saveBoothCup(store, live);
+    saveBoothCup(store, cup);
+    expect(newestCup(live, cup)).toBe(live);
+    expect(loadBoothCup(store)).toEqual(live);
+    store.setItem(CUP_STORAGE_KEY, JSON.stringify({ ...live, championTag: 'AB1' }));
+    expect(loadBoothCup(store)).toBeNull();
+    store.setItem(CUP_STORAGE_KEY, '{');
+    expect(loadBoothCup(store)).toBeNull();
   });
 });
 
@@ -682,6 +760,37 @@ describe('spectator one-tab demo', () => {
     expect([demo.standIn, demo.ghost?.tag]).toEqual([false, 'REX']);
     const daily = demoSnapshot(createDemo(normalizeConfig(null, null), DAY, [], 0));
     expect([daily.seed, daily.seedCode, daily.mode]).toEqual([DAY.label, runCode(DAY.seed), 'daily']);
+  });
+
+  it('opens ?demo=cup on a live Grand Final with real scores and a changing same-seed split', () => {
+    const url = new URL(screenUrl('https://example.test/', 'spectator', GDC, { demo: 'cup' }));
+    const mode = spectatorDemoMode(url.search);
+    expect(url.search).toContain('screen=spectator&demo=cup');
+    expect(mode).toBe('cup');
+    const demo = createDemo(GDC, DAY, [], DEMO_WARM, mode!);
+    const start = demoSnapshot(demo);
+    expect(start).toMatchObject({
+      autopilot: true,
+      screen: 'playing',
+      cup: { seed: GDC.seed, activeMatchId: 'final', matches: { sf1: { status: 'done' }, sf2: { status: 'done' }, final: { status: 'live' } } },
+      duel: { stage: 'p2_live', p1Tag: start.cup?.matches.sf1.winnerTag, p2Tag: start.cup?.matches.sf2.winnerTag },
+    });
+    for (const match of [start.cup!.matches.sf1, start.cup!.matches.sf2]) {
+      expect(match.p1Score).toBeGreaterThan(0);
+      expect(match.p2Score).toBeGreaterThan(0);
+    }
+    expect(splitBar(start).diverging).toBe(true);
+    expect(demoSnapshot(createDemo(GDC, DAY, [], DEMO_WARM, 'cup'))).toEqual(start);
+    expect(parseBoothMessage(wire(stateMsg(start)))?.type).toBe('STATE');
+    advanceDemo(demo, 8);
+    expect(demoSnapshot(demo).ghostSplit.delta).not.toBe(start.ghostSplit.delta);
+    advanceDemo(demo, 60);
+    const end = demoSnapshot(demo);
+    expect(end).toMatchObject({ screen: 'results', cup: { activeMatchId: null, championTag: end.cup?.matches.final.winnerTag, matches: { final: { status: 'done' } } } });
+    expect(end.cup?.championTag).toMatch(/^[A-Z0-9]{3}$/);
+    advanceDemo(demo, DEMO_HOLD);
+    expect(demoSnapshot(demo).cup?.matches).toEqual(start.cup?.matches);
+    expect(demoSnapshot(createDemo(GDC, DAY, [], 0, 'duel')).cup).toBeUndefined();
   });
 
   it('never touches storage', () => {

@@ -23,24 +23,31 @@ import {
 import {
   HEARTBEAT_MS,
   SNAPSHOT_MS,
+  acceptCupLaunch,
   boothSnapshot,
   configFromSearch,
   configUrl,
   emptyFeed,
   homeModeFor,
+  homeSeed,
   kioskActions,
   linkEventFor,
+  loadBoothCup,
+  newestCup,
   openBoothLink,
   partitionFor,
   publishGate,
   pushFeed,
   recordFeed,
   replayCodeFor,
+  saveBoothCup,
   screenUrl,
+  settleCupDuel,
   type BoothConfig,
   type PlayMode,
 } from './game/boothSync';
 import { challengeSeed, challengeUrl, scanUrl } from './game/challenge';
+import type { BoothCupState } from './game/cup';
 import {
   createDuel,
   duelFlag,
@@ -201,6 +208,10 @@ function runFor(mode: PlayMode, daily: DailySeed, config: BoothConfig): { seed: 
   if (mode === 'daily') return daily;
   const seed = freshSeed();
   return { seed, label: openSeedLabel(seed) };
+}
+
+function runPartition(mode: PlayMode, daily: DailySeed, config: BoothConfig, seedLabel: string): string {
+  return partitionFor(mode, daily, mode === 'challenge' ? { ...config, seed: seedLabel } : config);
 }
 
 const idlePad = (): PadFrame => ({
@@ -641,6 +652,10 @@ export default function App() {
   const screenRef = useRef<Screen>('attract');
   const [duel, setDuelState] = useState<DuelState | null>(null);
   const duelRef = useRef<DuelState | null>(null);
+  const [savedCup] = useState(() => loadBoothCup(store));
+  const cupRef = useRef(savedCup);
+  const cupDuelRevision = useRef<number | null>(null);
+  const syncCupRef = useRef<(cup: BoothCupState) => void>(() => undefined);
   const [mode, setModeState] = useState<PlayMode>(() => homeModeFor(bootConfig));
   const modeRef = useRef<PlayMode>(homeModeFor(bootConfig));
   const [sfx, setSfx] = useState(true);
@@ -689,7 +704,7 @@ export default function App() {
     padPoint: { x: 640, y: 300 } as Vec,
   });
 
-  const partition = partitionFor(mode, daily, config);
+  const partition = screen === 'attract' ? partitionFor(mode, daily, config) : runPartition(mode, daily, config, gameRef.current.config.seedLabel);
 
   const showBoard = useCallback((next: BoardEntry[]) => {
     boardRef.current = next;
@@ -751,11 +766,12 @@ export default function App() {
   const saveTag = useCallback(() => {
     const t = entryRef.current.tag;
     if (t.length !== 3 || savedRef.current !== null) return;
-    const locked = lockRun(store, gameRef.current, { tag: t, partition: partitionFor(modeRef.current, daily, configRef.current), at: Date.now() });
+    const locked = lockRun(store, gameRef.current, { tag: t, partition: runPartition(modeRef.current, daily, configRef.current, gameRef.current.config.seedLabel), at: Date.now() });
     if (!locked) return;
     savedRef.current = locked.position;
     setSaved(locked.position);
     showBoard(locked.board);
+    if (cupDuelRevision.current !== null) return;
     const curDuel = duelRef.current;
     if (curDuel?.stage === 'handoff') setDuel(renameP1(curDuel, t));
     else if (curDuel?.stage === 'decided') setDuel(renameP2(curDuel, t));
@@ -764,6 +780,8 @@ export default function App() {
   const goAttract = useCallback(() => {
     if (entryRef.current.dialled) saveTag();
     applyPending();
+    if (cupDuelRevision.current !== null) setMode(homeModeFor(configRef.current));
+    cupDuelRevision.current = null;
     setDuel(null);
     feedRef.current.items.length = 0;
     gameRef.current = attractGame(daily.seed);
@@ -778,12 +796,12 @@ export default function App() {
     window.clearTimeout(copyTimer.current);
     setCopied(null);
     setScreen('attract');
-  }, [daily, store, setScreen, setDuel, saveTag, applyPending, showBoard]);
+  }, [daily, store, setScreen, setDuel, saveTag, applyPending, setMode, showBoard]);
 
   const launchPlayState = useCallback(
     (m: PlayMode, seed: number, label: string, ghost: Ghost | null, feedText: string, feedTone: 'chalk' | 'amber' = 'chalk', rivalLabel = '#1') => {
       gameRef.current = createGame(makeConfig({ seed, seedLabel: label, mode: m }));
-      const ladder = loadBoard(store, partitionFor(m, daily, configRef.current));
+      const ladder = loadBoard(store, runPartition(m, daily, configRef.current, label));
       showBoard(ladder);
       ghostRef.current = ghost;
       feedRef.current.items.length = 0;
@@ -813,16 +831,19 @@ export default function App() {
   );
 
   const startDuel = useCallback(
-    (p1Tag?: string, p2Tag?: string) => {
+    (p1Tag?: string, p2Tag?: string, cup?: BoothCupState) => {
       if (entryRef.current.dialled) saveTag();
       applyPending();
-      const m = homeModeFor(configRef.current);
+      const booth = configRef.current;
+      const playConfig = cup && cup.seed !== homeSeed(booth, daily).code ? { ...booth, seed: cup.seed } : booth;
+      const m = homeModeFor(playConfig);
       setMode(m);
-      const { seed, label } = runFor(m, daily, configRef.current);
+      const { seed, label } = runFor(m, daily, playConfig);
       const next = createDuel({ mode: m, seed, seedLabel: label, p1Tag, p2Tag });
+      cupDuelRevision.current = cup?.updatedAt ?? null;
       setDuel(next);
       setGhostOn(true);
-      const ladder = loadBoard(store, partitionFor(m, daily, configRef.current));
+      const ladder = loadBoard(store, runPartition(m, daily, booth, label));
       launchPlayState(m, seed, label, ghostFor(ladder, m), `2P DUEL · ${next.p1Tag} SETTING PACE`, 'amber', '#1');
     },
     [daily, store, saveTag, applyPending, setMode, setDuel, setGhostOn, launchPlayState],
@@ -1048,7 +1069,7 @@ export default function App() {
     let seq = 0;
     const publish = (force = false) => {
       const screen = screenRef.current;
-      const changes = [screen, modeRef.current, gameRef.current, gameRef.current.act, feedRef.current.nextId, savedRef.current, boardRef.current, configRef.current, pendingRef.current, duelRef.current];
+      const changes = [screen, modeRef.current, gameRef.current, gameRef.current.act, feedRef.current.nextId, savedRef.current, boardRef.current, configRef.current, pendingRef.current, duelRef.current, cupRef.current];
       const every = force ? 0 : screen === 'results' ? HEARTBEAT_MS : SNAPSHOT_MS;
       if (!due(performance.now(), changes, every)) return;
       link.post({
@@ -1068,10 +1089,34 @@ export default function App() {
           autopilot: isBotRun(gameRef.current),
           paused: document.visibilityState === 'hidden',
           duel: toDuelBroadcast(duelRef.current),
+          cup: cupRef.current,
         }),
       });
     };
+    const syncCup = (cup: BoothCupState) => {
+      cupRef.current = cup;
+      saveBoothCup(store, cup);
+      link.post({ type: 'CUP_SYNC', from, cup });
+    };
+    syncCupRef.current = syncCup;
     const off = link.subscribe((msg) => {
+      if (msg.type === 'CUP_SYNC') {
+        cupRef.current = newestCup(cupRef.current, msg.cup);
+        publish(true);
+        return;
+      }
+      if (msg.type === 'CUP_LAUNCH') {
+        if (msg.kiosk !== from || screenRef.current === 'playing' || duelRef.current?.stage === 'handoff') return;
+        cupRef.current = newestCup(cupRef.current, loadBoothCup(store));
+        const cup = acceptCupLaunch(cupRef.current, msg, Date.now());
+        if (!cup) return;
+        const { p1Tag, p2Tag } = cup.matches[msg.matchId];
+        if (!p1Tag || !p2Tag) return;
+        startDuel(p1Tag, p2Tag, cup);
+        syncCup(cup);
+        publish(true);
+        return;
+      }
       for (const action of kioskActions(msg, screenRef.current, configRef.current)) {
         if (action.do === 'apply') applyConfig(action.config);
         else if (action.do === 'defer') pendingRef.current = action.config;
@@ -1080,10 +1125,13 @@ export default function App() {
           setMode(homeModeFor(configRef.current));
           setGhostOn(true);
         } else if (action.do === 'startDuel') {
-          startDuel(action.p1Tag, action.p2Tag);
+          if (cupDuelRevision.current === null || duelRef.current?.stage === 'decided') startDuel(action.p1Tag, action.p2Tag);
         } else if (action.do === 'clear') {
           clearPartition(store, action.partition);
-          showBoard(loadBoard(store, partitionFor(modeRef.current, daily, configRef.current)));
+          const partition = screenRef.current === 'attract'
+            ? partitionFor(modeRef.current, daily, configRef.current)
+            : runPartition(modeRef.current, daily, configRef.current, gameRef.current.config.seedLabel);
+          showBoard(loadBoard(store, partition));
         } else publish(true);
       }
     });
@@ -1097,6 +1145,7 @@ export default function App() {
     publish(true);
     return () => {
       publishRef.current = () => undefined;
+      syncCupRef.current = () => undefined;
       window.clearInterval(heartbeat);
       window.removeEventListener('pagehide', bye);
       document.removeEventListener('visibilitychange', shown);
@@ -1240,11 +1289,19 @@ export default function App() {
           } else {
             const curDuel = duelRef.current;
             if (curDuel?.stage === 'p1_live') setDuel(finishP1(curDuel, s));
-            else if (curDuel?.stage === 'p2_live') setDuel(finishP2(curDuel, s));
+            else if (curDuel?.stage === 'p2_live') {
+              const decided = finishP2(curDuel, s);
+              setDuel(decided);
+              if (cupDuelRevision.current !== null) {
+                cupRef.current = newestCup(cupRef.current, loadBoothCup(store));
+                const cup = settleCupDuel(cupRef.current, cupDuelRevision.current, toDuelBroadcast(decided), Date.now());
+                if (cup) syncCupRef.current(cup);
+              }
+            }
             setResult(s.result);
             resultsAt.current = performance.now();
             lastActivity.current = performance.now();
-            showBoard(loadBoard(store, partitionFor(modeRef.current, daily, configRef.current)));
+            showBoard(loadBoard(store, runPartition(modeRef.current, daily, configRef.current, s.config.seedLabel)));
             setScreen('results');
           }
           break;
@@ -2003,7 +2060,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v3.2.0</div>
+        <div className="dev">v3.4.0</div>
       </footer>
     </div>
   );

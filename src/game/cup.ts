@@ -1,0 +1,118 @@
+/** The four-fan booth bracket. Time is supplied by the caller at the broadcast boundary. */
+import { sanitizeSeedCode } from './challenge';
+import { cleanDuelTag } from './duel';
+
+export const DEFAULT_CUP_TAGS = ['KAI', 'ZOE', 'MKO', 'RIN'] as const;
+export const CUP_MATCH_IDS = ['sf1', 'sf2', 'final'] as const;
+export type CupMatchId = (typeof CUP_MATCH_IDS)[number];
+
+const LABELS = { sf1: 'SF1', sf2: 'SF2', final: 'GRAND FINAL' } as const;
+
+export interface CupMatch {
+  id: CupMatchId;
+  label: string;
+  p1Tag: string | null;
+  p2Tag: string | null;
+  p1Score: number | null;
+  p2Score: number | null;
+  winnerTag: string | null;
+  status: 'waiting' | 'ready' | 'live' | 'done';
+}
+
+export interface BoothCupState {
+  seed: string;
+  seeds: [string, string, string, string];
+  matches: Record<CupMatchId, CupMatch>;
+  activeMatchId: CupMatchId | null;
+  championTag: string | null;
+  updatedAt: number;
+}
+
+const isScore = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const isTag = (v: unknown): v is string => typeof v === 'string' && /^[A-Z0-9]{3}$/.test(v);
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+export const isCupMatchId = (v: unknown): v is CupMatchId => v === 'sf1' || v === 'sf2' || v === 'final';
+
+function emptyMatch(id: CupMatchId, p1Tag: string | null, p2Tag: string | null): CupMatch {
+  return { id, label: LABELS[id], p1Tag, p2Tag, p1Score: null, p2Score: null, winnerTag: null, status: p1Tag && p2Tag ? 'ready' : 'waiting' };
+}
+
+/** Seed two semifinals and an empty Grand Final. */
+export function createBoothCup(tags: readonly unknown[], seed: string, updatedAt = 0): BoothCupState {
+  const seeds = DEFAULT_CUP_TAGS.map((fallback, i) => cleanDuelTag(tags[i], fallback)) as BoothCupState['seeds'];
+  return {
+    seed: sanitizeSeedCode(seed) ?? 'GDC-CUP',
+    seeds,
+    matches: { sf1: emptyMatch('sf1', seeds[0], seeds[1]), sf2: emptyMatch('sf2', seeds[2], seeds[3]), final: emptyMatch('final', null, null) },
+    activeMatchId: null,
+    championTag: null,
+    updatedAt,
+  };
+}
+
+/** Only one match can occupy the kiosk. A live match can be relaunched after an interrupted duel. */
+export function launchCupMatch(cup: BoothCupState, matchId: CupMatchId, now = 0): BoothCupState {
+  const match = cup.matches[matchId];
+  if (!match.p1Tag || !match.p2Tag || (match.status !== 'ready' && match.status !== 'live')) return cup;
+  if (cup.activeMatchId && cup.activeMatchId !== matchId) return cup;
+  return {
+    ...cup,
+    matches: { ...cup.matches, [matchId]: { ...match, status: 'live' } },
+    activeMatchId: matchId,
+    updatedAt: Math.max(cup.updatedAt + 1, now),
+  };
+}
+
+/** Resolve a match once, awarding exact ties to P1 and feeding semifinal winners to their final slots. */
+export function recordCupResult(cup: BoothCupState, matchId: CupMatchId, p1Score: number, p2Score: number, now = 0): BoothCupState {
+  const match = cup.matches[matchId];
+  if (!match.p1Tag || !match.p2Tag || (match.status !== 'ready' && match.status !== 'live')) return cup;
+  if ((cup.activeMatchId && cup.activeMatchId !== matchId) || !isScore(p1Score) || !isScore(p2Score)) return cup;
+  const winnerTag = p1Score >= p2Score ? match.p1Tag : match.p2Tag;
+  const matches = { ...cup.matches, [matchId]: { ...match, p1Score, p2Score, winnerTag, status: 'done' as const } };
+  if (matchId === 'sf1') matches.final = emptyMatch('final', winnerTag, matches.final.p2Tag);
+  if (matchId === 'sf2') matches.final = emptyMatch('final', matches.final.p1Tag, winnerTag);
+  return {
+    ...cup,
+    matches,
+    activeMatchId: null,
+    championTag: matchId === 'final' ? winnerTag : null,
+    updatedAt: Math.max(cup.updatedAt + 1, now),
+  };
+}
+
+/** The next ready match in bracket order. */
+export function nextPlayableMatch(cup: BoothCupState): CupMatch | null {
+  return CUP_MATCH_IDS.map((id) => cup.matches[id]).find((match) => match.status === 'ready') ?? null;
+}
+
+function parseMatch(raw: unknown, id: CupMatchId, p1Tag: string | null, p2Tag: string | null): CupMatch | null {
+  if (!isObject(raw) || raw.id !== id || raw.label !== LABELS[id] || raw.p1Tag !== p1Tag || raw.p2Tag !== p2Tag) return null;
+  const match = emptyMatch(id, p1Tag, p2Tag);
+  if (raw.status === 'done' && match.status === 'ready' && isScore(raw.p1Score) && isScore(raw.p2Score)) {
+    const winnerTag = raw.p1Score >= raw.p2Score ? p1Tag : p2Tag;
+    return raw.winnerTag === winnerTag ? { ...match, status: 'done', p1Score: raw.p1Score, p2Score: raw.p2Score, winnerTag } : null;
+  }
+  if (raw.winnerTag !== null || raw.p1Score !== null || raw.p2Score !== null) return null;
+  if (raw.status === 'live' && match.status === 'ready') return { ...match, status: 'live' };
+  return raw.status === match.status ? match : null;
+}
+
+/** Validate the wire shape and the bracket's advancement, score and active-match invariants. */
+export function parseCupBroadcast(raw: unknown): BoothCupState | null {
+  if (!isObject(raw) || !isObject(raw.matches) || !isScore(raw.updatedAt)) return null;
+  const { seed, seeds } = raw;
+  if (typeof seed !== 'string' || seed !== sanitizeSeedCode(seed) || !Array.isArray(seeds) || seeds.length !== 4) return null;
+  const [s1, s2, s3, s4] = seeds;
+  if (!isTag(s1) || !isTag(s2) || !isTag(s3) || !isTag(s4)) return null;
+  const sf1 = parseMatch(raw.matches.sf1, 'sf1', s1, s2);
+  const sf2 = parseMatch(raw.matches.sf2, 'sf2', s3, s4);
+  if (!sf1 || !sf2) return null;
+  const final = parseMatch(raw.matches.final, 'final', sf1.winnerTag, sf2.winnerTag);
+  if (!final || raw.championTag !== final.winnerTag) return null;
+  const live = [sf1, sf2, final].filter((match) => match.status === 'live');
+  const activeMatchId = live[0]?.id ?? null;
+  if (live.length > 1 || raw.activeMatchId !== activeMatchId) return null;
+  return { seed, seeds: [s1, s2, s3, s4], matches: { sf1, sf2, final }, activeMatchId, championTag: final.winnerTag, updatedAt: raw.updatedAt };
+}

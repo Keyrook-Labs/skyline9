@@ -6,6 +6,7 @@
  */
 import { boothSnapshot, emptyFeed, homeModeFor, homeSeed, pushFeed, recordFeed, type BoothConfig, type BoothSnapshot, type Feed } from './boothSync';
 import { challengeSeed } from './challenge';
+import { createBoothCup, launchCupMatch, recordCupResult, type BoothCupState } from './cup';
 import { createDuel, finishP1, finishP2, startP2, toDuelBroadcast, type DuelState } from './duel';
 import { DT, botInput, createGame, makeConfig, simulate, step } from './engine';
 import { ghostFor, scoreTrace, type Ghost } from './ghost';
@@ -18,6 +19,13 @@ export const DEMO_WARM = 24;
 /** Seconds the finished demo run stays up before the loop restarts. */
 export const DEMO_HOLD = 8;
 export const DEMO_TAGS = ['C9X', 'NOV', 'ACE'] as const;
+export type DemoMode = 'solo' | 'duel' | 'cup';
+
+/** A pinned demo is selected by `?demo=1`, `?demo=duel` or `?demo=cup`. */
+export function spectatorDemoMode(search: string): DemoMode | null {
+  const mode = new URLSearchParams(search).get('demo');
+  return mode === '1' ? 'solo' : mode === 'duel' || mode === 'cup' ? mode : null;
+}
 
 /** The autopilot, holding fire for `off` of every `every` seconds between `from` and `to`. */
 const holding =
@@ -54,14 +62,18 @@ export interface Demo {
   acc: number;
   held: number;
   duel: DuelState | null;
+  cup: BoothCupState | null;
+  cupQualifiers: BoothCupState | null;
 }
 
 function dropIn(demo: Demo): void {
   demo.game = createGame(demo.match);
   demo.feed.items.length = 0;
+  if (demo.cupQualifiers) demo.cup = launchCupMatch(demo.cupQualifiers, 'final');
   if (demo.duel) {
     demo.duel = { ...demo.duel, stage: 'p2_live', p2: null };
-    pushFeed(demo.feed, 0, `2P DUEL · ${demo.duel.p2Tag} VS ${demo.duel.p1Tag}`, 'amber');
+    const round = demo.cup ? 'GRAND FINAL' : '2P DUEL';
+    pushFeed(demo.feed, 0, `${round} · ${demo.duel.p2Tag} VS ${demo.duel.p1Tag}`, 'amber');
   } else {
     pushFeed(demo.feed, 0, `DROP IN \u00b7 ${demo.match.seedLabel}`, 'chalk');
   }
@@ -74,6 +86,7 @@ function tick(demo: Demo): void {
   recordFeed(demo.feed, demo.game.events, demo.game.t);
   if (demo.game.phase === 'over' && demo.duel && demo.duel.stage === 'p2_live') {
     demo.duel = finishP2(demo.duel, demo.game, demo.duel.p2Tag);
+    if (demo.cup && demo.duel.p1 && demo.duel.p2) demo.cup = recordCupResult(demo.cup, 'final', demo.duel.p1.score, demo.duel.p2.score);
   }
 }
 
@@ -83,7 +96,7 @@ export function createDemo(
   daily: DailySeed,
   booth: BoardEntry[],
   warm = DEMO_WARM,
-  demoMode: 'solo' | 'duel' = 'solo',
+  demoMode: DemoMode = 'solo',
 ): Demo {
   const mode = homeModeFor(config);
   const home = homeSeed(config, daily);
@@ -92,12 +105,21 @@ export function createDemo(
   const ladder = standIn ? demoLadder(match, 'DEMO') : booth;
   let duel: DuelState | null = null;
   let ghost = ghostFor(ladder, mode);
-  if (demoMode === 'duel') {
+  let cupQualifiers: BoothCupState | null = null;
+  if (demoMode === 'cup') {
+    const [s1, s2, s3, s4] = [demoPilot, ...DEMO_FIELD].map((pilot) => simulate(match, pilot).result!.score);
+    const cup = createBoothCup([], home.code);
+    cupQualifiers = recordCupResult(recordCupResult(cup, 'sf1', s1, s2), 'sf2', s3, s4);
+  }
+  if (demoMode !== 'solo') {
+    const final = cupQualifiers?.matches.final;
+    const p1Tag = final?.p1Tag ?? 'C9A';
+    const p2Tag = final?.p2Tag ?? 'C9B';
     const p1Run = simulate(match, DEMO_FIELD[1]);
-    duel = startP2(finishP1(createDuel({ mode, seed: match.seed, seedLabel: match.seedLabel, p1Tag: 'C9A', p2Tag: 'C9B' }), p1Run, 'C9A'));
+    duel = startP2(finishP1(createDuel({ mode, seed: match.seed, seedLabel: match.seedLabel, p1Tag, p2Tag }), p1Run, p1Tag));
     ghost = duel.p1Ghost;
   }
-  const demo: Demo = { config, daily, match, game: createGame(match), ghost, ladder, standIn, feed: emptyFeed(), acc: 0, held: 0, duel };
+  const demo: Demo = { config, daily, match, game: createGame(match), ghost, ladder, standIn, feed: emptyFeed(), acc: 0, held: 0, duel, cup: null, cupQualifiers };
   dropIn(demo);
   for (let i = 0; i < Math.round(warm / DT) && demo.game.phase === 'playing'; i++) tick(demo);
   return demo;
@@ -130,5 +152,6 @@ export function demoSnapshot(demo: Demo): BoothSnapshot {
     feed: demo.feed.items,
     autopilot: true,
     duel: toDuelBroadcast(demo.duel),
+    ...(demo.cup ? { cup: demo.cup } : {}),
   });
 }

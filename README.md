@@ -1,10 +1,10 @@
 # SKYLINE 9 // RELAY OVERRIDE
 
-> **Play Now (60fps Browser Arcade, 0 login):** **[https://keyrook-labs.github.io/skyline9/](https://keyrook-labs.github.io/skyline9/)** · **2P Booth Duel:** [`?duel=1`](https://keyrook-labs.github.io/skyline9/?duel=1) · **Duel Verdict Preview:** [`?preview=duel`](https://keyrook-labs.github.io/skyline9/?preview=duel) · **Overhead Wall:** [`?screen=spectator&demo=duel`](https://keyrook-labs.github.io/skyline9/?screen=spectator&demo=duel) · **Staff Console:** [`?screen=ops`](https://keyrook-labs.github.io/skyline9/?screen=ops) · **Booth Cabinet:** [`?booth=1`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027&booth=1)
+> **Play Now (60fps Browser Arcade, 0 login):** **[https://keyrook-labs.github.io/skyline9/](https://keyrook-labs.github.io/skyline9/)** · **2P Booth Duel:** [`?duel=1`](https://keyrook-labs.github.io/skyline9/?duel=1) · **Duel Verdict Preview:** [`?preview=duel`](https://keyrook-labs.github.io/skyline9/?preview=duel) · **Mini-Cup Overhead Wall:** [`?screen=spectator&demo=cup`](https://keyrook-labs.github.io/skyline9/?screen=spectator&demo=cup) · **Staff Console:** [`?screen=ops`](https://keyrook-labs.github.io/skyline9/?screen=ops) · **Booth Cabinet:** [`?booth=1`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027&booth=1)
 
 **Judging?** [`JUDGE.md`](JUDGE.md) is the 30-second path. [`AI_SHOWCASE.md`](AI_SHOWCASE.md) is the AI workflow story.
 
-**Version 3.3.0 · Wave 15**
+**Version 3.4.0 · Wave 16**
 
 A 60-second top-down tactical reflex arcade game built for a **Cloud9 fan booth** at GDC or an esports LAN. Entry for the Cloud9 x JetBrains *Sky's The Limit* Hackathon 2026, Category 3 (Event Mini Game).
 
@@ -13,6 +13,16 @@ You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`
 **Race the champion's ghost.** Take the #1 spot and your drone keeps flying: the **Live Visual Ghost Drone Replay** shows the next player on the same event and seed a translucent holographic drone in the arena, flying the path you flew, while the top bar tracks who is ahead. The **Cabinet-to-Phone QR handoff** then puts the same waves on their phone.
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
+
+## What's new in v3.4.0 · 4-Fan GDC Booth Mini-Cup
+
+- In Staff Ops (`?screen=ops`), enter four three-character tags and launch either semifinal on a connected kiosk. The Cup locks its challenge or Daily Seed for all six duel legs. Each finished duel advances its winner automatically. An exact tie advances P1.
+- The Spectator Wall (`?screen=spectator`) shows both semifinals, the Grand Final and the Booth Champion. The bracket syncs across windows of the same browser and survives reloads through local storage.
+- Open `?screen=spectator&demo=cup` on the local build for a one-tab Grand Final with finished semifinal scores and a live same-seed ghost split.
+
+![SKYLINE 9 v3.4.0 Overhead Crowd Wall (?screen=spectator&demo=cup) displaying the live 4-Fan GDC MINI-CUP BRACKET strip (SF1 KAI wins, SF2 MKO wins, GRAND FINAL LIVE KAI vs MKO) with real-time +2,000 ghost pace split at exact 1280×800](docs_dev/screenshot-minicup-wall-v34.png)
+
+![SKYLINE 9 v3.4.0 Booth Staff Ops (?screen=ops) with the zero-Wi-Fi 4-FAN BOOTH MINI-CUP bracket controller (S1–S4 seed tags, SF1/SF2/Grand Final LAUNCH controls, Reset Cup & Spectator Mini-Cup Demo link)](docs_dev/screenshot-minicup-ops-v34.png)
 
 ## New in v3.3.0 · Custom Fan Duel Tags & Live Record Crown Banner
 
@@ -102,7 +112,7 @@ A fan who scans **SCAN CHALLENGE** now gets a game they can play at once, on the
 npm install
 npm run dev          # http://localhost:5173
 npm run typecheck    # tsc --strict, no emit
-npm test             # Vitest: engine, presentation, telemetry, PNG card, offline broadcast and duel
+npm test             # Vitest: engine, presentation, telemetry, PNG card, broadcast, duels and Cup
 npm run build        # typecheck + production bundle in dist/
 npm run build:pages  # static GitHub Pages bundle in docs/ (+ docs/.nojekyll)
 ```

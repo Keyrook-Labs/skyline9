@@ -19,12 +19,15 @@ import {
   kioskLive,
   kioskUrl,
   ladderCsv,
+  loadBoothCup,
   mobileUrl,
+  newestCup,
   normalizeConfig,
   openBoothLink,
   partitionFor,
   relayTone,
   sameConfig,
+  saveBoothCup,
   screenUrl,
   type BoothConfig,
   type BoothLink,
@@ -32,6 +35,7 @@ import {
 } from './game/boothSync';
 import { EVENT_LABEL_MAX, DEFAULT_EVENT_LABEL, STORAGE_KEY, browserStore, clearPartition, loadBoard } from './game/leaderboard';
 import { SEED_CODE_MAX } from './game/challenge';
+import { CUP_MATCH_IDS, DEFAULT_CUP_TAGS, createBoothCup, type CupMatchId } from './game/cup';
 import { cleanDuelTag, DEFAULT_P1_TAG, DEFAULT_P2_TAG } from './game/duel';
 import { ROMAN, formatScore, rankTone } from './game/matchCard';
 import { dailySeed } from './game/prng';
@@ -47,7 +51,7 @@ const TRANSPORT_LABEL: Record<BoothLink['transport'], string> = {
 
 const draftOf = (c: BoothConfig) => ({ event: c.event === DEFAULT_EVENT_LABEL ? '' : c.event, seed: c.seed ?? '' });
 
-type Armed = 'reset' | 'attract' | null;
+type Armed = 'reset' | 'attract' | 'cup' | null;
 
 export default function OpsConsole() {
   const daily = useMemo(() => dailySeed(), []);
@@ -57,6 +61,8 @@ export default function OpsConsole() {
   const configRef = useRef(config);
   const [draft, setDraft] = useState(() => draftOf(config));
   const [duelTags, setDuelTags] = useState({ p1: DEFAULT_P1_TAG, p2: DEFAULT_P2_TAG });
+  const [cup, setCup] = useState(() => loadBoothCup(store));
+  const [cupDraft, setCupDraft] = useState<string[] | null>(null);
   const [transport, setTransport] = useState<BoothLink['transport']>('broadcast-channel');
   /** Set by the URL, a push or typing: after that the console never adopts a kiosk's config. */
   const owned = useRef(['event', 'seed'].some((k) => new URLSearchParams(window.location.search).has(k)));
@@ -86,10 +92,12 @@ export default function OpsConsole() {
     setTransport(link.transport);
     let state = NO_KIOSK;
     const off = link.subscribe((msg) => {
+      if (msg.type === 'CUP_SYNC') setCup((current) => newestCup(current, msg.cup));
       const next = followKiosk(state, msg, performance.now());
       if (next === state) return;
       state = next;
       setKiosk(next);
+      if (next.snapshot?.cup) setCup((current) => newestCup(current, next.snapshot?.cup));
       if (next.snapshot && !owned.current && !sameConfig(next.snapshot.config, configRef.current)) adopt(next.snapshot.config);
     });
     link.post({ type: 'HELLO', from: fromRef.current });
@@ -116,6 +124,10 @@ export default function OpsConsole() {
   const live = kioskLive(kiosk, performance.now());
   const snapshot = live ? kiosk.snapshot : null;
   const preview = normalizeConfig(draft.event, draft.seed);
+  const cupStarted = cup && CUP_MATCH_IDS.some((id) => cup.matches[id].status === 'live' || cup.matches[id].status === 'done');
+  const cupTags = cupStarted ? cup.seeds : cupDraft ?? cup?.seeds ?? DEFAULT_CUP_TAGS;
+  const bracket = cupStarted ? cup : createBoothCup(cupTags, cup?.seed ?? home.code, cup?.updatedAt);
+  const kioskBusy = snapshot?.screen === 'playing' || snapshot?.duel?.stage === 'handoff';
 
   const arm = (what: Armed) => {
     window.clearTimeout(armTimer.current);
@@ -146,6 +158,23 @@ export default function OpsConsole() {
     setDuelTags({ p1: p1Tag, p2: p2Tag });
     linkRef.current?.post({ type: 'START_DUEL', from: fromRef.current, p1Tag, p2Tag });
     setNotice(`2P DUEL LAUNCHED: ${p1Tag} VS ${p2Tag}`);
+  };
+
+  const launchCup = (matchId: CupMatchId) => {
+    if (!live || !kiosk.source || kioskBusy) return;
+    arm(null);
+    linkRef.current?.post({ type: 'CUP_LAUNCH', from: fromRef.current, kiosk: kiosk.source, cup: bracket, matchId, expectedAt: cup?.updatedAt ?? null });
+  };
+
+  const resetCup = () => {
+    if (cupStarted && armed !== 'cup') return arm('cup');
+    arm(null);
+    const latest = newestCup(cup, loadBoothCup(store));
+    const next = createBoothCup(cupTags, home.code, Math.max(Date.now(), (latest?.updatedAt ?? 0) + 1));
+    saveBoothCup(store, next);
+    setCupDraft(null);
+    setCup(next);
+    linkRef.current?.post({ type: 'CUP_SYNC', from: fromRef.current, cup: next });
   };
 
   const resetLadder = () => {
@@ -212,7 +241,7 @@ export default function OpsConsole() {
       </header>
 
       <main className="ops-grid">
-        <section className="panel" aria-labelledby="ops-config">
+        <section className="panel ops-config" aria-labelledby="ops-config">
           <h2 id="ops-config">TOURNAMENT CONFIG</h2>
           <form onSubmit={push}>
             <label>
@@ -256,7 +285,7 @@ export default function OpsConsole() {
           </form>
         </section>
 
-        <section className="panel" aria-labelledby="ops-kiosk">
+        <section className="panel ops-kiosk" aria-labelledby="ops-kiosk">
           <h2 id="ops-kiosk">LIVE KIOSK</h2>
           {snapshot ? (
             <>
@@ -324,7 +353,7 @@ export default function OpsConsole() {
             </label>
           </div>
           <div className="ops-kiosk-actions">
-            <button className="primary" onClick={startBoothDuel} disabled={!snapshot}>
+            <button className="primary" onClick={startBoothDuel} disabled={!snapshot || (!!cup?.activeMatchId && kioskBusy)}>
               START 2P BOOTH DUEL
             </button>
             <button className={armed === 'attract' ? 'danger' : ''} onClick={sendToAttract} disabled={!snapshot}>
@@ -333,7 +362,61 @@ export default function OpsConsole() {
           </div>
         </section>
 
-        <section className="panel" aria-labelledby="ops-launch">
+        <section className="panel ops-cup" aria-labelledby="ops-cup">
+          <h2 id="ops-cup">4-FAN BOOTH MINI-CUP</h2>
+          <div className="ops-cup-seeds" role="group" aria-label="Mini-Cup seed tags">
+            {cupTags.map((tag, i) => (
+              <label key={i}>
+                <span>S{i + 1}</span>
+                <input
+                  value={tag}
+                  maxLength={3}
+                  placeholder={DEFAULT_CUP_TAGS[i]}
+                  readOnly={!!cupStarted}
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(e) => {
+                    const tags = [...cupTags];
+                    tags[i] = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
+                    setCupDraft(tags);
+                  }}
+                />
+              </label>
+            ))}
+          </div>
+          <p className="ops-cup-seed">SAME SEED <b>{bracket.seed}</b></p>
+          <ol className="ops-cup-matches">
+            {CUP_MATCH_IDS.map((id) => {
+              const match = bracket.matches[id];
+              const playable = (match.status === 'ready' && !bracket.activeMatchId) || match.status === 'live';
+              return (
+                <li key={id} className={`ops-cup-match ${match.status}`}>
+                  <b>{match.label}</b>
+                  <span className="ops-cup-status">{match.status}</span>
+                  <div className="ops-cup-scores">
+                    <span>{match.p1Tag ?? 'TBD'} <b>{match.p1Score === null ? '—' : formatScore(match.p1Score)}</b></span>
+                    <span>{match.p2Tag ?? 'TBD'} <b>{match.p2Score === null ? '—' : formatScore(match.p2Score)}</b></span>
+                  </div>
+                  {match.winnerTag ? <span className="ops-cup-winner">{match.winnerTag} WINS</span> : (
+                    <button className="cup-launch" onClick={() => launchCup(id)} aria-label={`Launch ${match.label}`} disabled={!playable || !snapshot || kioskBusy}>
+                      LAUNCH
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+          <div className="ops-cup-champion" role="status">
+            <span>CHAMPION</span>
+            <b>{bracket.championTag ?? '—'}</b>
+          </div>
+          <div className="ops-cup-actions">
+            <button className={armed === 'cup' ? 'danger' : ''} onClick={resetCup}>{armed === 'cup' ? 'CONFIRM RESET' : 'RESET CUP'}</button>
+            <a className="btn" href={screenUrl(href, 'spectator', config, { demo: 'cup' })} target="_blank" rel="noopener">SPECTATOR MINI-CUP DEMO ↗</a>
+          </div>
+        </section>
+
+        <section className="panel ops-share" aria-labelledby="ops-launch">
           <h2 id="ops-launch">LAUNCH &amp; SHARE</h2>
           <div className="ops-launch ops-launch-4">
             <a className="btn" href={kioskUrl(href, config)} target="_blank" rel="noopener">
@@ -360,7 +443,7 @@ export default function OpsConsole() {
           ))}
         </section>
 
-        <section className="panel" aria-labelledby="ops-ladder">
+        <section className="panel ops-ladder" aria-labelledby="ops-ladder">
           <h2 id="ops-ladder">
             BOOTH TOP 5 <span>{config.event} · {home.label}</span>
           </h2>

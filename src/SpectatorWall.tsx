@@ -8,7 +8,7 @@ import './booth.css';
 import Mark from './Mark';
 import QrSvg from './QrSvg';
 import { A11Y_STORAGE_KEY, loadA11y, saveA11y } from './game/a11y';
-import { DEMO_WARM, advanceDemo, createDemo, demoSnapshot, type Demo } from './game/boothDemo';
+import { DEMO_WARM, advanceDemo, createDemo, demoSnapshot, spectatorDemoMode, type Demo } from './game/boothDemo';
 import {
   NO_KIOSK,
   SNAPSHOT_MS,
@@ -19,6 +19,8 @@ import {
   homeModeFor,
   kioskLive,
   linkEventFor,
+  loadBoothCup,
+  newestCup,
   openBoothLink,
   partitionFor,
   relayTone,
@@ -31,6 +33,7 @@ import {
   type BoothSnapshot,
 } from './game/boothSync';
 import { scanUrl } from './game/challenge';
+import { CUP_MATCH_IDS } from './game/cup';
 import { ACT_NAMES, MATCH_SECONDS } from './game/engine';
 import { BOARD_SIZE, browserStore, loadBoard } from './game/leaderboard';
 import { ROMAN, formatScore, rankTone } from './game/matchCard';
@@ -47,9 +50,10 @@ const FEED_LINES = 6;
 const SCREEN_LABEL: Record<BoothScreen, string> = { attract: 'ATTRACT', playing: 'NOW PLAYING', results: 'MATCH REPORT' };
 
 const params = new URLSearchParams(window.location.search);
-const demoParam = params.get('demo');
-const demoPinned = demoParam === '1' || demoParam === 'duel';
-const demoMode: 'solo' | 'duel' = demoParam === 'duel' ? 'duel' : 'solo';
+const pinnedDemo = spectatorDemoMode(window.location.search);
+const demoPinned = pinnedDemo !== null;
+const demoMode = pinnedDemo ?? 'solo';
+const DEMO_LABEL = { solo: 'AUTOPILOT DEMO', duel: '2P DUEL DEMO', cup: 'MINI-CUP DEMO' };
 const warm = params.has('warm') ? Math.min(55, Math.max(0, Number(params.get('warm')) || 0)) : DEMO_WARM;
 
 interface View {
@@ -70,6 +74,42 @@ function WallQr({ link }: { link: string }) {
   return <QrSvg code={fit.code} px={fit.px} link={link} className="wall-qr-code" style={{ width: size, height: size }} />;
 }
 
+function WallCup({ snapshot: s }: { snapshot: BoothSnapshot }) {
+  const cup = s.cup;
+  if (!cup) return null;
+  return (
+    <section className="wall-cup" aria-labelledby="wall-cup-label">
+      <div className="wall-cup-title">
+        <h2 id="wall-cup-label">GDC MINI-CUP BRACKET</h2>
+        <span>SEED {cup.seed}</span>
+      </div>
+      {CUP_MATCH_IDS.map((id) => {
+        const match = cup.matches[id];
+        const duel = match.status === 'live' && s.seedCode === cup.seed && s.duel?.stage !== 'decided'
+          && s.duel?.p1Tag === match.p1Tag && s.duel?.p2Tag === match.p2Tag ? s.duel : null;
+        const p1Score = duel ? duel.p1Score ?? s.score : match.p1Score;
+        const p2Score = duel?.stage === 'p2_live' ? s.score : match.p2Score;
+        return (
+          <div key={id} className={`wall-cup-match ${match.status}`}>
+            <div className="wall-cup-label">
+              <b>{match.label}</b>
+              <span>{match.winnerTag ? `${match.winnerTag} WINS` : match.status}</span>
+            </div>
+            <div className="wall-cup-scores">
+              <span>{match.p1Tag ?? 'TBD'} <b>{p1Score === null ? '—' : formatScore(p1Score)}</b></span>
+              <span>{match.p2Tag ?? 'TBD'} <b>{p2Score === null ? '—' : formatScore(p2Score)}</b></span>
+            </div>
+          </div>
+        );
+      })}
+      <div className="wall-cup-champion">
+        <span>CHAMPION</span>
+        <b>{cup.championTag ?? '—'}</b>
+      </div>
+    </section>
+  );
+}
+
 export default function SpectatorWall() {
   const daily = useMemo(() => dailySeed(), []);
   const store = useMemo(() => browserStore(), []);
@@ -82,6 +122,7 @@ export default function SpectatorWall() {
     const from = `wall-${Math.random().toString(36).slice(2, 10)}`;
     let kiosk = NO_KIOSK;
     let demo: Demo | null = null;
+    let cup = demoPinned ? null : loadBoothCup(store);
     let config = configFromSearch(window.location.search);
     const born = performance.now();
     let liveAt = -Infinity;
@@ -100,22 +141,30 @@ export default function SpectatorWall() {
       if (heard && !demoPinned && !frozen && kiosk.snapshot) {
         liveAt = now;
         demo = null; // a dropped kiosk brings back a fresh demo
-        setView({ snapshot: kiosk.snapshot, live: true, kioskHeard: true, standIn: false });
+        setView({ snapshot: { ...kiosk.snapshot, cup }, live: true, kioskHeard: true, standIn: false });
         return;
       }
-      if (!demoPinned && !heard && (now - born < TUNE_MS || now - liveAt < REJOIN_MS)) return;
+      if (!demoPinned && !heard && (now - born < TUNE_MS || now - liveAt < REJOIN_MS)) {
+        setView((current) => current && current.snapshot.cup !== cup ? { ...current, snapshot: { ...current.snapshot, cup } } : current);
+        return;
+      }
       demo ??= createDemo(config, daily, loadBoard(store, partitionFor(homeModeFor(config), daily, config)), warm, demoMode);
-      setView({ snapshot: demoSnapshot(demo), live: false, kioskHeard: heard, standIn: demo.standIn });
+      const snapshot = demoSnapshot(demo);
+      setView({ snapshot: demoPinned ? snapshot : { ...snapshot, cup }, live: false, kioskHeard: heard, standIn: demo.standIn });
     };
 
     const off = link.subscribe((msg) => {
       if (msg.type === 'SET_CONFIG') adopt(msg.config);
       else if (msg.type === 'CLEAR_LADDER') demo = null;
+      else if (msg.type === 'CUP_SYNC' && !demoPinned) cup = newestCup(cup, msg.cup);
       else {
         const next = followKiosk(kiosk, msg, performance.now());
         if (next === kiosk) return;
         kiosk = next;
-        if (next.snapshot && !demoPinned) adopt(next.snapshot.config);
+        if (next.snapshot && !demoPinned) {
+          cup = newestCup(cup, next.snapshot.cup);
+          adopt(next.snapshot.config);
+        }
       }
       render();
     });
@@ -179,6 +228,7 @@ export default function SpectatorWall() {
   const { snapshot: s, live, standIn } = view;
   const split = splitBar(s);
   const crown = crownStatus(s);
+  const cupRound = s.cup?.activeMatchId ? s.cup.matches[s.cup.activeMatchId] : null;
   const clutch = s.screen === 'playing' && s.timeLeft <= 10;
   const link = scanUrl(window.location.href, s.seedCode, linkEventFor(s.eventLabel));
   const fill = split.diverging
@@ -186,7 +236,7 @@ export default function SpectatorWall() {
     : { left: 0, width: `${split.fill * 100}%` };
 
   return (
-    <div className={`${cls} ${clutch ? 'is-clutch' : ''}`}>
+    <div className={`${cls}${clutch ? ' is-clutch' : ''}${s.cup ? ' has-cup' : ''}`}>
       <header className="wall-head">
         <Mark />
         <div className="wall-brand">
@@ -199,7 +249,7 @@ export default function SpectatorWall() {
         </div>
         {s.duel && (
           <div className={`wall-duel ${s.duel.stage}`}>
-            <b>2P DUEL</b>
+            <b>{cupRound?.p1Tag === s.duel.p1Tag && cupRound.p2Tag === s.duel.p2Tag ? cupRound.label : '2P DUEL'}</b>
             <span>
               {s.duel.p1Tag} {s.duel.p1Score !== null ? formatScore(s.duel.p1Score) : 'LIVE'}
               {' vs '}
@@ -213,9 +263,7 @@ export default function SpectatorWall() {
             {live
               ? `LIVE KIOSK · ${SCREEN_LABEL[s.screen]}${s.paused && s.screen === 'playing' ? ' · PAUSED' : ''}`
               : demoPinned
-                ? demoMode === 'duel'
-                  ? '2P DUEL DEMO'
-                  : 'AUTOPILOT DEMO'
+                ? DEMO_LABEL[demoMode]
                 : `AUTOPILOT DEMO · ${view.kioskHeard ? 'KIOSK IN BACKGROUND' : 'WAITING FOR KIOSK'}`}
           </span>
           {demoPinned && view.kioskHeard && <a href={screenUrl(window.location.href, 'spectator', s.config)}>KIOSK ONLINE · GO LIVE ▸</a>}
@@ -310,6 +358,7 @@ export default function SpectatorWall() {
           </p>
         </aside>
       </main>
+      {s.cup && <WallCup snapshot={s} />}
     </div>
   );
 }
