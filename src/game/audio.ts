@@ -332,4 +332,11 @@ export class ArcadeAudio {
     this.tone(330, 0.08, 'square', 0.1);
     this.tone(660, 0.12, 'square', 0.1, undefined, 0.08);
   }
+
+  /** Celebratory brass/triangle stinger when a live challenger overtakes the booth #1 record. */
+  crown(): void {
+    [0, 4, 7, 12].forEach((semi, i) =>
+      this.tone(587.33 * Math.pow(2, semi / 12), 0.16, 'triangle', 0.12, undefined, i * 0.065),
+    );
+  }
 }

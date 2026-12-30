@@ -14,6 +14,7 @@ import {
   SNAPSHOT_MS,
   configFromSearch,
   configUrl,
+  crownStatus,
   followKiosk,
   homeModeFor,
   kioskLive,
@@ -177,6 +178,7 @@ export default function SpectatorWall() {
 
   const { snapshot: s, live, standIn } = view;
   const split = splitBar(s);
+  const crown = crownStatus(s);
   const clutch = s.screen === 'playing' && s.timeLeft <= 10;
   const link = scanUrl(window.location.href, s.seedCode, linkEventFor(s.eventLabel));
   const fill = split.diverging
@@ -221,9 +223,10 @@ export default function SpectatorWall() {
       </header>
 
       <main className="wall-grid">
-        <section className="wall-score" aria-label="Score">
+        <section className={`wall-score ${crown ? 'is-crown' : ''}`} aria-label="Score">
           <span className="wk">{scoreCaption(s)}</span>
           <span className="wv">{formatScore(s.score)}</span>
+          {crown && <span className="wall-crown-pill" role="status">{crown.label}</span>}
           <span className="wsub">
             {s.result ? (
               <b className={s.result.survived ? 'tone-mint' : 'tone-crimson'}>{s.result.headline}</b>

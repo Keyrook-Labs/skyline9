@@ -32,6 +32,7 @@ import {
 } from './game/boothSync';
 import { EVENT_LABEL_MAX, DEFAULT_EVENT_LABEL, STORAGE_KEY, browserStore, clearPartition, loadBoard } from './game/leaderboard';
 import { SEED_CODE_MAX } from './game/challenge';
+import { cleanDuelTag, DEFAULT_P1_TAG, DEFAULT_P2_TAG } from './game/duel';
 import { ROMAN, formatScore, rankTone } from './game/matchCard';
 import { dailySeed } from './game/prng';
 
@@ -55,6 +56,7 @@ export default function OpsConsole() {
   const [config, setConfig] = useState(() => configFromSearch(window.location.search));
   const configRef = useRef(config);
   const [draft, setDraft] = useState(() => draftOf(config));
+  const [duelTags, setDuelTags] = useState({ p1: DEFAULT_P1_TAG, p2: DEFAULT_P2_TAG });
   const [transport, setTransport] = useState<BoothLink['transport']>('broadcast-channel');
   /** Set by the URL, a push or typing: after that the console never adopts a kiosk's config. */
   const owned = useRef(['event', 'seed'].some((k) => new URLSearchParams(window.location.search).has(k)));
@@ -139,8 +141,11 @@ export default function OpsConsole() {
 
   const startBoothDuel = () => {
     arm(null);
-    linkRef.current?.post({ type: 'START_DUEL', from: fromRef.current, p1Tag: 'P01', p2Tag: 'P02' });
-    setNotice('2P DUEL LAUNCHED ON KIOSK');
+    const p1Tag = cleanDuelTag(duelTags.p1, DEFAULT_P1_TAG);
+    const p2Tag = cleanDuelTag(duelTags.p2, DEFAULT_P2_TAG);
+    setDuelTags({ p1: p1Tag, p2: p2Tag });
+    linkRef.current?.post({ type: 'START_DUEL', from: fromRef.current, p1Tag, p2Tag });
+    setNotice(`2P DUEL LAUNCHED: ${p1Tag} VS ${p2Tag}`);
   };
 
   const resetLadder = () => {
@@ -294,6 +299,30 @@ export default function OpsConsole() {
           ) : (
             <p className="ops-empty">Open a kiosk in this browser and it appears here. The Spectator Wall follows it on its own.</p>
           )}
+          <div className="ops-duel-tags" role="group" aria-label="2P Duel player tags">
+            <label>
+              <span>P1 TAG</span>
+              <input
+                name="p1Tag"
+                value={duelTags.p1}
+                maxLength={3}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => setDuelTags((t) => ({ ...t, p1: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) }))}
+              />
+            </label>
+            <label>
+              <span>P2 TAG</span>
+              <input
+                name="p2Tag"
+                value={duelTags.p2}
+                maxLength={3}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => setDuelTags((t) => ({ ...t, p2: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) }))}
+              />
+            </label>
+          </div>
           <div className="ops-kiosk-actions">
             <button className="primary" onClick={startBoothDuel} disabled={!snapshot}>
               START 2P BOOTH DUEL

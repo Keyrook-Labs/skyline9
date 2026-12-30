@@ -632,6 +632,8 @@ export default function App() {
   const pendingRef = useRef<BoothConfig | null>(null);
   /** Play-by-play for the Spectator Wall. */
   const feedRef = useRef(emptyFeed());
+  /** Tracks whether the overtake crown fanfare already fired for this GameState. */
+  const crownPlayedRef = useRef<GameState | null>(null);
   /** Sends the Spectator Wall a snapshot when one is due. */
   const publishRef = useRef<() => void>(() => undefined);
 
@@ -1256,6 +1258,14 @@ export default function App() {
       audio.setTension(audible && game.phase === 'playing' ? game.act : null, game.t);
       if (audible) {
         for (const ev of events) audio.playEvent(ev);
+        const target =
+          duelRef.current?.stage === 'p2_live' && duelRef.current.p1 && duelRef.current.p1.score > 0
+            ? duelRef.current.p1.score
+            : (boardRef.current[0]?.score ?? 0);
+        if (target > 0 && game.score > target && crownPlayedRef.current !== game) {
+          crownPlayedRef.current = game;
+          audio.crown();
+        }
         let lock = 0;
         for (const e of gameRef.current.enemies) if (e.kind === 'sniper' && e.lockTarget === 'player') lock = Math.max(lock, e.lock);
         audio.setLock(lock);

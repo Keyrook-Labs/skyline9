@@ -4,7 +4,7 @@
 
 **Judging?** [`JUDGE.md`](JUDGE.md) is the 30-second path. [`AI_SHOWCASE.md`](AI_SHOWCASE.md) is the AI workflow story.
 
-**Version 3.2.0 · Wave 14**
+**Version 3.3.0 · Wave 15**
 
 A 60-second top-down tactical reflex arcade game built for a **Cloud9 fan booth** at GDC or an esports LAN. Entry for the Cloud9 x JetBrains *Sky's The Limit* Hackathon 2026, Category 3 (Event Mini Game).
 
@@ -13,6 +13,16 @@ You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`
 **Race the champion's ghost.** Take the #1 spot and your drone keeps flying: the **Live Visual Ghost Drone Replay** shows the next player on the same event and seed a translucent holographic drone in the arena, flying the path you flew, while the top bar tracks who is ahead. The **Cabinet-to-Phone QR handoff** then puts the same waves on their phone.
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
+
+## New in v3.3.0 · Custom Fan Duel Tags & Live Record Crown Banner
+
+- **Custom P1/P2 fan tags in Booth Staff Ops (`?screen=ops`).** Staff can type each challenger's 3-character handle (`P1 TAG` / `P2 TAG`) before clicking **START 2P BOOTH DUEL**; tags are sanitized over `BroadcastChannel('skyline9.booth.v1')` and flow straight into the kiosk HUD, Duel Verdict, Souvenir PNG card, and Overhead Crowd Wall.
+- **Live `NEW BOOTH RECORD` / `LEAD TAKEN` Crown Banner (`?screen=spectator`).** The instant a live player's score crosses the reigning Booth `#1` (solo) or Player 1's mark (2P Duel), the Overhead Crowd Wall shifts its score bezel to emerald and flashes the live overtake margin (`NEW BOOTH RECORD · +1,250 OVER C9X` or `LEAD TAKEN · +1,400 OVER C9A`).
+- **Overtake Crown Fanfare.** The kiosk synth plays a single ascending three-note fanfare (`audio.crown()`) once per run at the exact overtake moment, respecting **SFX OFF** and leaving fixed-step replay determinism untouched.
+
+![SKYLINE 9 v3.3.0 Overhead Crowd Wall (?screen=spectator&demo=duel) at the exact overtake moment: score bezel shifts emerald (017100) with the live LEAD TAKEN · +400 OVER C9A crown ribbon and +500 vs C9A pace bar](docs_dev/screenshot-duel-crown-v33.png)
+
+![SKYLINE 9 v3.3.0 Booth Staff Ops (?screen=ops) with custom P1 TAG (KAI) and P2 TAG (ZOE) challenger inputs wired to zero-Wi-Fi BroadcastChannel 2P Booth Duel launch](docs_dev/screenshot-ops-v33.png)
 
 ## New in v3.2.0 · Arcade Game Feel and Peak Clutch Highlights
 

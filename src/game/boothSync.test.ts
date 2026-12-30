@@ -16,6 +16,7 @@ import {
   calloutFor,
   configFromSearch,
   configUrl,
+  crownStatus,
   csvCell,
   csvFilename,
   emptyFeed,
@@ -593,6 +594,50 @@ describe('spectator wall state', () => {
     expect(scoreCaption(report)).toBe('FINAL SCORE \u00b7 RANK S');
     // a preview or demo report never reads as a fan's score
     expect(scoreCaption({ ...report, autopilot: true })).toBe('AUTOPILOT RUN \u00b7 RANK S');
+  });
+
+  it('detects live Booth Record and 2P Duel lead overtakes for the Spectator Wall crown banner', () => {
+    const base = boothSnapshot(input({ ladder: [entry('C9X', 15_000, 1)] }));
+    expect(crownStatus({ ...base, score: 15_000 })).toBeNull();
+    expect(crownStatus({ ...base, score: 16_250 })).toEqual({
+      broken: true,
+      margin: 1_250,
+      holder: 'C9X',
+      label: 'NEW BOOTH RECORD · +1,250 OVER C9X',
+    });
+    // attract and results screens never show a live overtake banner
+    expect(crownStatus({ ...base, screen: 'attract', score: 25_000 })).toBeNull();
+    expect(crownStatus({ ...base, screen: 'results', score: 25_000 })).toBeNull();
+    // 2P Duel P2 overtaking P1 shows LEAD TAKEN against P1's custom fan tag
+    const duelSnap: BoothSnapshot = {
+      ...base,
+      score: 18_400,
+      duel: {
+        stage: 'p2_live',
+        p1Tag: 'KAI',
+        p1Score: 17_000,
+        p1Rank: 'A',
+        p2Tag: 'ZOE',
+        p2Score: null,
+        p2Rank: null,
+        winner: null,
+        margin: 0,
+      },
+    };
+    expect(crownStatus(duelSnap)).toEqual({
+      broken: true,
+      margin: 1_400,
+      holder: 'KAI',
+      label: 'LEAD TAKEN · +1,400 OVER KAI',
+    });
+    expect(crownStatus({ ...duelSnap, score: 16_900 })).toBeNull();
+    // custom fan tags survive START_DUEL wire validation and sanitize invalid chars
+    expect(parseBoothMessage({ v: 1, type: 'START_DUEL', from: 'ops-1', p1Tag: 'kai!', p2Tag: 'zoe' })).toEqual({
+      type: 'START_DUEL',
+      from: 'ops-1',
+      p1Tag: 'KAI',
+      p2Tag: 'ZOE',
+    });
   });
 });
 

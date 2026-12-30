@@ -694,6 +694,44 @@ export function splitBar(s: BoothSnapshot): SplitBar {
 
 export type RelayTone = 'ok' | 'warn' | 'crit' | 'down';
 
+export interface CrownStatus {
+  broken: true;
+  margin: number;
+  holder: string;
+  label: string;
+}
+
+/**
+ * Live overtake detector for the Overhead Crowd Wall: fires once a live player surpasses
+ * either the #1 booth leader (solo) or Player 1's posted score (2P Duel P2 run).
+ */
+export function crownStatus(s: BoothSnapshot): CrownStatus | null {
+  if (s.screen !== 'playing') return null;
+  if (s.duel?.stage === 'p2_live' && s.duel.p1Score !== null && s.duel.p1Score > 0) {
+    if (s.score > s.duel.p1Score) {
+      const margin = s.score - s.duel.p1Score;
+      return {
+        broken: true,
+        margin,
+        holder: s.duel.p1Tag,
+        label: `LEAD TAKEN · +${formatPoints(margin)} OVER ${s.duel.p1Tag}`,
+      };
+    }
+    return null;
+  }
+  const top = s.ladder[0];
+  if (top && top.score > 0 && s.score > top.score) {
+    const margin = s.score - top.score;
+    return {
+      broken: true,
+      margin,
+      holder: top.tag,
+      label: `NEW BOOTH RECORD · +${formatPoints(margin)} OVER ${top.tag}`,
+    };
+  }
+  return null;
+}
+
 /** The same thresholds as the cabinet's top bar. */
 export const relayTone = (r: RelayState): RelayTone => (r.breached ? 'down' : r.integrity <= 30 ? 'crit' : r.integrity <= 60 ? 'warn' : 'ok');
 
