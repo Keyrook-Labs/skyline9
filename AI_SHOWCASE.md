@@ -1,6 +1,6 @@
 # One seed, two pilots, three screens
 
-**SKYLINE 9 // RELAY OVERRIDE v3.3.0 · Wave 15 · Category 3 Event Mini Game**
+**SKYLINE 9 // RELAY OVERRIDE v3.5.0 · Wave 17 · Category 3 Event Mini Game**
 
 A second player should be able to walk up to the booth, take the first player's controls, face the same waves, and beat a flight they just watched. The crowd should see the lead change. Staff should be able to prepare the next seed with the venue Wi-Fi off. Each of those promises gave the coding agent something concrete to prove.
 
@@ -52,6 +52,6 @@ The first three are working briefs reconstructed from the repository's guideline
 
 The review that mattered most was a real booth interaction. Use `?preview=duel&seed=C9-GDC27` on the local v3.2.0 build. Verify a highlight against the two telemetry lanes, then download the verdict card. The timestamp, winner, score gap, and QR should tell the same story as the game. [Judge fast path](JUDGE.md)
 
-## Wave 16 (v3.4.0) · 4-Fan Booth Mini-Cup
+## Wave 16–17 (v3.4.0–v3.5.0) · 4-Fan Booth Mini-Cup, Export Recap & Champion PNG Stamp
 
-The release brief added a four-fan bracket across the kiosk, Staff Ops and Spectator Wall, with a 1280×800 fit and a byte-for-byte engine check. The Cup reuses the same-seed duel. Staff picks the matchup, the kiosk awards ties to P1 and publishes the result, and the validated bracket survives a reload. The one-tab `?screen=spectator&demo=cup` route uses deterministic autopilot scores for the semifinals and a live ghost race for the Grand Final. [Bracket specs](src/game/cup.test.ts) · [Broadcast specs](src/game/boothSync.test.ts)
+The Wave 16–17 releases added a four-fan bracket across the kiosk, Staff Ops and Spectator Wall, with a 1280×800 fit and a strict byte-for-byte lock on `src/game/engine.ts`. The Cup reuses the same-seed duel; Staff picks the matchup, the kiosk awards exact ties to P1 and publishes the result, and the validated bracket survives reloads. In v3.5.0, Staff Ops adds **EXPORT CUP (.MD)**, **COPY RECAP**, and a one-click `?screen=ops&demo=cup` crowned bracket preview, while finished Cup duels automatically stamp **`GDC MINI-CUP CHAMPION`** onto the 1200×675 souvenir PNG card inside the verified 20 px QR safe area (`274/274` Vitest PASS, `0` engine.ts diff). [Bracket & card specs](src/game/cup.test.ts) · [Broadcast specs](src/game/boothSync.test.ts)

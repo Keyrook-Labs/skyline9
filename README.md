@@ -4,7 +4,7 @@
 
 **Judging?** [`JUDGE.md`](JUDGE.md) is the 30-second path. [`AI_SHOWCASE.md`](AI_SHOWCASE.md) is the AI workflow story.
 
-**Version 3.4.0 · Wave 16**
+**Version 3.5.0 · Wave 17**
 
 A 60-second top-down tactical reflex arcade game built for a **Cloud9 fan booth** at GDC or an esports LAN. Entry for the Cloud9 x JetBrains *Sky's The Limit* Hackathon 2026, Category 3 (Event Mini Game).
 
@@ -13,6 +13,13 @@ You fly an Interceptor Drone and hold three Sky-Relay beacons (`ALPHA`, `CENTER`
 **Race the champion's ghost.** Take the #1 spot and your drone keeps flying: the **Live Visual Ghost Drone Replay** shows the next player on the same event and seed a translucent holographic drone in the arena, flying the path you flew, while the top bar tracks who is ahead. The **Cabinet-to-Phone QR handoff** then puts the same waves on their phone.
 
 All names, units, shapes and sounds are original. The project uses no third-party game IP and no sample or image assets: every visual is drawn on Canvas 2D or as inline SVG, and every sound is synthesized with WebAudio.
+
+## What's new in v3.5.0 · Mini-Cup Recap Export & Champion Souvenir Card
+
+- **1-Click Cup Recap Export & Crowned Ops Preview (`?screen=ops&demo=cup`).** Staff Ops now exports the 4-Fan Booth Mini-Cup bracket (`SF1`, `SF2`, `GRAND FINAL`, scores, seed, and `BOOTH CHAMPION`) as a standalone Markdown file (**EXPORT CUP (.MD)**) or copies it straight to the clipboard (**COPY RECAP**) for Cloud9 Discord/social posts — zero Wi-Fi required. Open `?screen=ops&demo=cup` to inspect a completed champion bracket in one click.
+- **GDC Mini-Cup Champion Stamp on the 1200×675 Souvenir PNG Card.** Finished Mini-Cup duels automatically stamp **`GDC MINI-CUP CHAMPION · <TAG>`** (or `GDC MINI-CUP SF1/SF2 WINNER`) into the safe-area banner beside the Challenge QR on the downloadable broadcast souvenir card (`src/game/matchCard.ts`), with `src/game/engine.ts` untouched byte-for-byte.
+
+![SKYLINE 9 v3.5.0 Booth Staff Ops (?screen=ops&demo=cup) displaying a crowned 4-Fan Booth Mini-Cup champion bracket (SF1 KAI, SF2 MKO, GRAND FINAL MKO 023600 vs KAI 022100, CHAMPION MKO) with 1-click EXPORT CUP (.MD) and COPY RECAP at exact 1280×800](docs_dev/screenshot-ops-cup-v35.png)
 
 ## What's new in v3.4.0 · 4-Fan GDC Booth Mini-Cup
 

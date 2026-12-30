@@ -35,7 +35,7 @@ import {
 } from './game/boothSync';
 import { EVENT_LABEL_MAX, DEFAULT_EVENT_LABEL, STORAGE_KEY, browserStore, clearPartition, loadBoard } from './game/leaderboard';
 import { SEED_CODE_MAX } from './game/challenge';
-import { CUP_MATCH_IDS, DEFAULT_CUP_TAGS, createBoothCup, type CupMatchId } from './game/cup';
+import { CUP_MATCH_IDS, DEFAULT_CUP_TAGS, createBoothCup, createDemoChampionCup, cupFilename, cupMarkdown, type CupMatchId } from './game/cup';
 import { cleanDuelTag, DEFAULT_P1_TAG, DEFAULT_P2_TAG } from './game/duel';
 import { ROMAN, formatScore, rankTone } from './game/matchCard';
 import { dailySeed } from './game/prng';
@@ -61,7 +61,8 @@ export default function OpsConsole() {
   const configRef = useRef(config);
   const [draft, setDraft] = useState(() => draftOf(config));
   const [duelTags, setDuelTags] = useState({ p1: DEFAULT_P1_TAG, p2: DEFAULT_P2_TAG });
-  const [cup, setCup] = useState(() => loadBoothCup(store));
+  const demoCupParam = useMemo(() => new URLSearchParams(window.location.search).get('demo') === 'cup', []);
+  const [cup, setCup] = useState(() => (demoCupParam ? createDemoChampionCup(homeSeed(config, daily).code) : loadBoothCup(store)));
   const [cupDraft, setCupDraft] = useState<string[] | null>(null);
   const [transport, setTransport] = useState<BoothLink['transport']>('broadcast-channel');
   /** Set by the URL, a push or typing: after that the console never adopts a kiosk's config. */
@@ -193,6 +194,20 @@ export default function OpsConsole() {
     a.download = csvFilename(config.event, home.label);
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const exportCupMd = () => {
+    const blob = new Blob([cupMarkdown(bracket, config.event)], { type: 'text/markdown;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = cupFilename(config.event, bracket.seed);
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    setNotice(`EXPORTED ${cupFilename(config.event, bracket.seed).toUpperCase()}`);
+  };
+
+  const copyCupRecap = () => {
+    copy('CUP RECAP', cupMarkdown(bracket, config.event));
   };
 
   const copy = (what: string, text: string) => {
@@ -411,8 +426,10 @@ export default function OpsConsole() {
             <b>{bracket.championTag ?? '—'}</b>
           </div>
           <div className="ops-cup-actions">
+            <button id="ops-export-cup" onClick={exportCupMd}>EXPORT CUP (.MD)</button>
+            <button id="ops-copy-cup" onClick={copyCupRecap}>{copied?.what === 'CUP RECAP' ? (copied.ok ? 'COPIED RECAP' : 'FAILED') : 'COPY RECAP'}</button>
             <button className={armed === 'cup' ? 'danger' : ''} onClick={resetCup}>{armed === 'cup' ? 'CONFIRM RESET' : 'RESET CUP'}</button>
-            <a className="btn" href={screenUrl(href, 'spectator', config, { demo: 'cup' })} target="_blank" rel="noopener">SPECTATOR MINI-CUP DEMO ↗</a>
+            <a className="btn" href={screenUrl(href, 'spectator', config, { demo: 'cup' })} target="_blank" rel="noopener">SPECTATOR DEMO ↗</a>
           </div>
         </section>
 

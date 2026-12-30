@@ -906,7 +906,15 @@ export default function App() {
     const { event } = configRef.current;
     const duel = duelRef.current;
     const tag = duel ? (duel.stage === 'decided' ? duel.p2Tag : duel.p1Tag) : entryRef.current.tag;
-    return buildMatchCard(r, { tag, event, replay, date, duel, link: scanUrl(window.location.href, replay, linkEventFor(event)) });
+    const activeCup = cupRef.current;
+    const cupMatch = duel?.stage === 'decided' && duel.p1 && activeCup
+      ? (['final', 'sf2', 'sf1'] as const)
+          .map((id) => activeCup.matches[id])
+          .find((m) => m.status === 'done' && m.p1Tag === duel.p1Tag && m.p2Tag === duel.p2Tag
+            && m.p1Score === duel.p1!.score && m.p2Score === duel.p2?.score)
+      : undefined;
+    const cupStamp = cupMatch ? { matchLabel: cupMatch.label, championTag: cupMatch.id === 'final' ? activeCup?.championTag ?? null : null } : null;
+    return buildMatchCard(r, { tag, event, replay, date, duel, cup: cupStamp, link: scanUrl(window.location.href, replay, linkEventFor(event)) });
   }, []);
 
   const exportCard = useCallback(() => {
@@ -2060,7 +2068,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v3.4.0</div>
+        <div className="dev">v3.5.0</div>
       </footer>
     </div>
   );

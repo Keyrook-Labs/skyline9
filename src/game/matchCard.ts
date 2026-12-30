@@ -83,6 +83,11 @@ export function matchSpark(timeline: readonly TelemetrySample[], duration = 60):
   };
 }
 
+export interface CardCupStamp {
+  matchLabel: string;
+  championTag: string | null;
+}
+
 export interface CardOptions {
   /** Arcade initials, or '' before they are typed. */
   tag: string;
@@ -95,6 +100,7 @@ export interface CardOptions {
   /** Challenge URL the QR tile carries. */
   link: string;
   duel?: DuelState | null;
+  cup?: CardCupStamp | null;
 }
 
 export interface CardHeroStat {
@@ -102,7 +108,7 @@ export interface CardHeroStat {
   detail: string;
 }
 
-export interface MatchCardModel extends Omit<CardOptions, 'duel'> {
+export interface MatchCardModel extends Omit<CardOptions, 'duel' | 'cup'> {
   duel: { winner: DuelWinner; margin: number; stamp: string } | null;
   /** Seed label of the run: challenge code, Daily Seed or Open Play label. */
   seed: string;
@@ -122,15 +128,26 @@ export interface MatchCardModel extends Omit<CardOptions, 'duel'> {
 
 export function buildMatchCard(r: MatchResult, o: CardOptions): MatchCardModel {
   const st = r.stats;
-  const { duel, ...options } = o;
+  const { duel, cup, ...options } = o;
   const verdict = duel?.stage === 'decided' ? duelVerdict(duel) : null;
   let duelStamp: MatchCardModel['duel'] = null;
   if (duel && verdict) {
     const { winner, margin } = verdict;
     const sides = winner === 'p2' ? [`P2 ${duel.p2Tag}`, `P1 ${duel.p1Tag}`] : [`P1 ${duel.p1Tag}`, `P2 ${duel.p2Tag}`];
-    const stamp = winner === 'tie'
-      ? `2P BOOTH DUEL TIE · ${sides.join(' / ')} · ${verdict.detail}`
-      : `2P BOOTH DUEL WINNER · ${sides[0]} · +${formatPoints(margin)} OVER ${sides[1]} · SAME SEED`;
+    let stamp: string;
+    if (cup?.championTag) {
+      stamp = winner === 'tie'
+        ? `GDC MINI-CUP CHAMPION · ${cup.championTag} · TIEBREAK P1 · SAME SEED`
+        : `GDC MINI-CUP CHAMPION · ${cup.championTag} · +${formatPoints(margin)} FINAL · SAME SEED`;
+    } else if (cup) {
+      stamp = winner === 'tie'
+        ? `GDC MINI-CUP ${cup.matchLabel} · ${duel.p1Tag} ADVANCES (TIE) · SAME SEED`
+        : `GDC MINI-CUP ${cup.matchLabel} WINNER · ${sides[0]} · +${formatPoints(margin)} OVER ${sides[1]} · SAME SEED`;
+    } else {
+      stamp = winner === 'tie'
+        ? `2P BOOTH DUEL TIE · ${sides.join(' / ')} · ${verdict.detail}`
+        : `2P BOOTH DUEL WINNER · ${sides[0]} · +${formatPoints(margin)} OVER ${sides[1]} · SAME SEED`;
+    }
     duelStamp = { winner, margin, stamp };
   }
   return {

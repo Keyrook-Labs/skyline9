@@ -277,8 +277,8 @@
 .ops .cup-launch { min-height: 28px; padding: 0 6px; border-color: var(--blue); color: var(--blue); }
 .ops .ops-cup-champion { display: flex; justify-content: space-between; align-items: center; min-height: 36px; padding: 0 10px; border-block: 1px solid var(--line); color: var(--mint); font-size: 12px; letter-spacing: 0.12em; }
 .ops .ops-cup-champion b { font-size: 18px; }
-.ops .ops-cup-actions { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; }
-.ops .ops-cup-actions > * { padding: 0 6px; font-size: 10px; letter-spacing: 0.06em; }
+.ops .ops-cup-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ops .ops-cup-actions > * { padding: 0 6px; font-size: 10px; letter-spacing: 0.05em; }
 .ops .ops-cup-actions .btn { border-color: var(--amber); color: var(--amber); }
 
 @media (min-width: 1160px) {

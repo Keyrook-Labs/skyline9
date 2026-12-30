@@ -116,3 +116,42 @@ export function parseCupBroadcast(raw: unknown): BoothCupState | null {
   if (live.length > 1 || raw.activeMatchId !== activeMatchId) return null;
   return { seed, seeds: [s1, s2, s3, s4], matches: { sf1, sf2, final }, activeMatchId, championTag: final.winnerTag, updatedAt: raw.updatedAt };
 }
+
+/** Deterministic completed 4-Fan Booth Mini-Cup bracket for `?screen=ops&demo=cup` inspection. */
+export function createDemoChampionCup(seed: string, tags: readonly unknown[] = DEFAULT_CUP_TAGS): BoothCupState {
+  const c0 = createBoothCup(tags, seed, 10);
+  const c1 = recordCupResult(launchCupMatch(c0, 'sf1', 11), 'sf1', 19_400, 16_850, 12);
+  const c2 = recordCupResult(launchCupMatch(c1, 'sf2', 13), 'sf2', 21_150, 18_300, 14);
+  return recordCupResult(launchCupMatch(c2, 'final', 15), 'final', 22_100, 23_600, 16);
+}
+
+const cleanMd = (text: string) => text.replace(/[\r\n|]+/g, ' ').trim();
+const fmtPts = (score: number | null) => (score === null ? '—' : score.toLocaleString('en-US'));
+
+/** Safe filename for the exported Mini-Cup bracket summary. */
+export function cupFilename(event: string, seed: string): string {
+  const slug = (s: string, fallback: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28) || fallback;
+  return `skyline9-cup-${slug(event, 'booth')}-${slug(seed, 'seed')}.md`;
+}
+
+/** Export the 4-Fan Booth Mini-Cup bracket as a self-contained Markdown tournament recap. */
+export function cupMarkdown(cup: BoothCupState, event: string): string {
+  const lines = [
+    `# SKYLINE 9 // RELAY OVERRIDE — 4-Fan Booth Mini-Cup`,
+    '',
+    `- **Event:** ${cleanMd(event)}`,
+    `- **Challenge Seed:** \`${cup.seed}\` (same deterministic waves across all 6 legs)`,
+    `- **Seeds:** ${cup.seeds.map((tag, i) => `S${i + 1} ${tag}`).join(' · ')}`,
+    `- **Booth Champion:** ${cup.championTag ? `**${cup.championTag}**` : 'In progress'}`,
+    '',
+    '| Match | Player 1 | Score | Player 2 | Score | Status | Winner |',
+    '| --- | --- | ---: | --- | ---: | --- | --- |',
+  ];
+  for (const id of CUP_MATCH_IDS) {
+    const m = cup.matches[id];
+    lines.push(
+      `| ${m.label} | ${m.p1Tag ?? 'TBD'} | ${fmtPts(m.p1Score)} | ${m.p2Tag ?? 'TBD'} | ${fmtPts(m.p2Score)} | ${m.status.toUpperCase()} | ${m.winnerTag ? `**${m.winnerTag}**` : '—'} |`,
+    );
+  }
+  return `${lines.join('\n')}\n`;
+}

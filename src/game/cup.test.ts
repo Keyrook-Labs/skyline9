@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createBoothCup, launchCupMatch, nextPlayableMatch, parseCupBroadcast, recordCupResult } from './cup';
+import { createBoothCup, createDemoChampionCup, cupFilename, cupMarkdown, launchCupMatch, nextPlayableMatch, parseCupBroadcast, recordCupResult } from './cup';
+import { buildMatchCard, layoutMatchCard, CARD_SAFE } from './matchCard';
+import { createDuel, finishP1, finishP2, startP2 } from './duel';
+import { botInput, makeConfig, simulate } from './engine';
 
 const fresh = () => createBoothCup([], 'C9-GDC27');
 
@@ -84,5 +87,49 @@ describe('parseCupBroadcast', () => {
       { ...scored, matches: { ...scored.matches, sf1: { ...scored.matches.sf1, winnerTag: 'ZOE' } } },
       { ...scored, matches: { ...scored.matches, final: { ...scored.matches.final, p1Tag: 'ZOE' } } },
     ]) expect(parseCupBroadcast(raw)).toBeNull();
+  });
+});
+
+describe('cup export & champion card stamp', () => {
+  it('builds a valid crowned demo bracket and exports deterministic Markdown + safe filename', () => {
+    const demo = createDemoChampionCup('C9-GDC27');
+    expect(parseCupBroadcast(JSON.parse(JSON.stringify(demo)))).toEqual(demo);
+    expect(demo.championTag).toBe('MKO');
+    expect(demo.matches.sf1.winnerTag).toBe('KAI');
+    expect(demo.matches.sf2.winnerTag).toBe('MKO');
+    expect(demo.matches.final.winnerTag).toBe('MKO');
+    expect(cupFilename('GDC 2027 | Booth', 'C9-GDC27')).toBe('skyline9-cup-gdc-2027-booth-c9-gdc27.md');
+    const md = cupMarkdown(demo, 'GDC 2027');
+    expect(md).toContain('# SKYLINE 9 // RELAY OVERRIDE — 4-Fan Booth Mini-Cup');
+    expect(md).toContain('- **Booth Champion:** **MKO**');
+    expect(md).toContain('| GRAND FINAL | KAI | 22,100 | MKO | 23,600 | DONE | **MKO** |');
+  });
+
+  it('stamps GDC MINI-CUP CHAMPION onto the 1200x675 souvenir card inside the safe QR margin', () => {
+    const cfg = makeConfig({ seed: 0x42424242, seedLabel: 'C9-GDC27', mode: 'challenge' });
+    const p1Run = simulate(cfg, (st) => {
+      const inp = botInput(st);
+      if (st.t >= 20 && st.t < 45 && st.t % 2 < 1.2) inp.fire = false;
+      return inp;
+    });
+    const p2Run = simulate(cfg, botInput);
+    const d0 = createDuel({ mode: 'challenge', seed: cfg.seed, seedLabel: cfg.seedLabel, p1Tag: 'KAI', p2Tag: 'MKO' });
+    const d2 = finishP2(startP2(finishP1(d0, p1Run)), p2Run);
+    const model = buildMatchCard(p2Run.result!, {
+      tag: 'MKO',
+      event: 'GDC 2027',
+      replay: 'C9-GDC27',
+      date: '2026-12-30',
+      link: 'https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027',
+      duel: d2,
+      cup: { matchLabel: 'GRAND FINAL', championTag: 'MKO' },
+    });
+    expect(model.duel?.stamp).toMatch(/^GDC MINI-CUP CHAMPION · MKO · /);
+    expect(model.duel?.stamp).toContain('SAME SEED');
+    const layout = layoutMatchCard(model, (_font, text) => text.length * 8);
+    expect(layout.duel).not.toBeNull();
+    expect(layout.qr).not.toBeNull();
+    expect(layout.duel!.x + layout.duel!.w).toBeLessThanOrEqual(layout.qr!.x - 20);
+    expect(layout.duel!.x).toBeGreaterThanOrEqual(CARD_SAFE.x);
   });
 });
