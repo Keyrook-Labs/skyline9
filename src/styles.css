@@ -12,6 +12,8 @@
   --mint: #18d49e;
   --blue-rgb: 0, 174, 239;
   --crimson-rgb: 255, 59, 78;
+  --amber-rgb: 245, 166, 35;
+  --mint-rgb: 24, 212, 158;
   --blue-hi: #8fe3ff;
   --blue-lo: #0079ad;
   --cta-hi: #5cd0ff;
@@ -23,6 +25,8 @@
   --crimson-lo: #b81f30;
   --line: rgba(242, 244, 248, 0.12);
   --line-soft: rgba(242, 244, 248, 0.06);
+  /* outer edge of a panel or control that must stand clear of what is behind it */
+  --edge: rgba(242, 244, 248, 0.28);
   --dim: rgba(242, 244, 248, 0.55);
   --faint: rgba(242, 244, 248, 0.32);
   --bezel: rgba(11, 15, 23, 0.88);
@@ -295,17 +299,19 @@ button.pace { text-align: left; }
   flex-direction: column;
   gap: 3px;
   padding: 7px 14px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
+  background: var(--carbon);
   text-align: left;
 }
-.modes button + button { border-left: 0; }
+/* neighbours share one edge; the selected one paints its full border on top */
+.modes button + button { margin-left: -1px; }
 .modes button .k { font-family: var(--mono); font-size: 9px; letter-spacing: 0.16em; color: var(--dim); }
 .modes button .v { font-family: var(--mono); font-size: 12px; font-weight: 600; }
-.modes button.sel { border-color: var(--blue); background: rgba(var(--blue-rgb), 0.1); }
-.modes button.sel + button { border-left: 0; }
+.modes button.sel { position: relative; border-color: var(--blue); background: linear-gradient(rgba(var(--blue-rgb), 0.16), rgba(var(--blue-rgb), 0.16)), var(--carbon); }
 .modes button.sel .k { color: var(--blue); }
-.modes .hint { display: flex; align-items: center; gap: 6px; margin-left: 12px; font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em; color: var(--faint); }
-.modes button.boothlink { width: 112px; margin-left: 16px; }
+.modes .hint { display: flex; flex: none; align-items: center; gap: 8px; margin-left: 8px; padding: 0 12px; border: 1px solid var(--edge); background: var(--carbon); font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: 0.14em; color: var(--chalk); white-space: nowrap; }
+.modes .hint kbd { padding: 4px 7px; border-color: var(--blue); background: var(--floor); font-size: 11px; font-weight: 700; color: var(--chalk); }
+.modes button.boothlink { width: 112px; margin-left: 8px; }
 .modes button.boothlink:hover { border-color: var(--chalk); }
 .modes button.boothlink.done { border-color: var(--mint); }
 .modes button.boothlink.done .k { color: var(--mint); }
@@ -358,9 +364,9 @@ button.pace { text-align: left; }
 .kit {
   width: 580px;
   margin-top: 20px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-top: 2px solid var(--blue);
-  background: linear-gradient(180deg, rgba(22, 30, 44, 0.94) 0%, var(--bezel) 60px);
+  background: linear-gradient(180deg, rgba(22, 30, 44, 0.94) 0%, var(--bezel) 60px), var(--carbon);
   box-shadow: inset 0 1px 0 var(--bezel-hi), var(--depth);
   font-family: var(--mono);
 }
@@ -390,8 +396,8 @@ button.pace { text-align: left; }
 .side { position: absolute; top: 40px; right: 40px; width: 300px; cursor: default; }
 
 .board {
-  border: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(22, 30, 44, 0.92) 0%, var(--bezel) 70px);
+  border: 1px solid var(--edge);
+  background: linear-gradient(180deg, rgba(22, 30, 44, 0.92) 0%, var(--bezel) 70px), var(--carbon);
   box-shadow: inset 0 1px 0 var(--bezel-hi), var(--depth);
 }
 .board-h {
@@ -432,23 +438,23 @@ button.pace { text-align: left; }
   font-variant-numeric: tabular-nums;
 }
 .board li:last-child { border-bottom: 0; }
-.board li .pos { color: var(--faint); font-size: 11px; }
+.board li .pos { color: var(--dim); font-size: 11px; }
 .board li .tag { font-weight: 700; letter-spacing: 0.1em; }
 .board li .sc { text-align: right; }
 .board li .rk { text-align: right; font-weight: 700; font-size: 11px; }
 .board li.me { background: rgba(var(--blue-rgb), 0.14); box-shadow: inset 2px 0 0 var(--blue); }
 .board li.me .tag { color: var(--blue); }
 .board li.open .tag,
-.board li.open .sc { color: var(--faint); }
+.board li.open .sc { color: var(--dim); }
 .board li.open .sc { font-size: 9px; letter-spacing: 0.14em; }
 
 .legend {
   margin-top: 14px;
-  border: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(22, 30, 44, 0.92) 0%, var(--bezel) 60px);
+  border: 1px solid var(--edge);
+  background: linear-gradient(180deg, rgba(22, 30, 44, 0.92) 0%, var(--bezel) 60px), var(--carbon);
   box-shadow: inset 0 1px 0 var(--bezel-hi), var(--depth);
 }
-.legend-h { padding: 9px 12px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: 0.14em; color: var(--dim); }
+.legend-h { padding: 9px 12px; border-bottom: 1px solid var(--line); box-shadow: inset 0 2px 0 var(--crimson); font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: 0.14em; color: var(--chalk); }
 .legend ul { list-style: none; padding: 4px 0; }
 .legend li {
   display: grid;
@@ -815,9 +821,13 @@ button.pace { text-align: left; }
   white-space: nowrap;
 }
 .booth-suite > button { border-color: var(--amber); color: var(--amber); }
+/* over the live arena the launcher gets its own solid bezel, with the duel as the lead action */
+.attract .booth-suite { padding: 6px; border: 1px solid var(--edge); border-top: 2px solid var(--amber); background: var(--carbon); box-shadow: inset 0 1px 0 var(--bezel-hi), var(--depth); }
+.attract .booth-suite > a { border-color: rgba(var(--blue-rgb), 0.55); }
+.attract .booth-suite > button { background: linear-gradient(rgba(var(--amber-rgb), 0.16), rgba(var(--amber-rgb), 0.16)), var(--floor); }
 .booth-suite > :is(button, a):hover { border-color: currentColor; background: var(--carbon); }
 .booth-suite > :is(button, a):focus-visible { outline: 1px solid var(--blue); outline-offset: 2px; }
-.booth-tab { position: absolute; right: 8px; bottom: 6px; cursor: default; }
+.booth-tab { position: absolute; right: 40px; bottom: 16px; cursor: default; }
 /* Fit the compact controls within the existing report header height. */
 .card-h .booth-suite { margin: -4px 0; }
 .card-h .booth-suite > :is(button, a) { padding: 0 8px; font-size: 9px; line-height: 20px; }
@@ -1116,6 +1126,8 @@ html:has(.cab.is-touch) body { overscroll-behavior: none; }
   --amber: #f0e442;
   --blue-rgb: 86, 180, 233;
   --crimson-rgb: 213, 94, 0;
+  --amber-rgb: 240, 228, 66;
+  --mint-rgb: 86, 180, 233;
   --blue-hi: var(--blue);
   --blue-lo: var(--blue);
   --cta-hi: var(--blue);
