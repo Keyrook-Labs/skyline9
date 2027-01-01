@@ -19,7 +19,7 @@ flowchart LR
   J["Junie (.junie/guidelines.md + 4-Tool MCP)"] --> A["JetBrains Air Parallel Streams"]
   A --> K["Kiosk Canvas, Micro-Meters & Booth Suite Launcher (0B engine.ts diff)"]
   A --> B["3-Screen BroadcastChannel Sync & 4-Fan Mini-Cup Ops"]
-  K --> V["287/287 Vitest + Reed-Solomon QR Proof + 1280×800 Kiosk QA"]
+  K --> V["294/294 Vitest + Reed-Solomon QR Proof + 1280×800 Kiosk QA"]
   B --> V
 ```
 
@@ -81,4 +81,4 @@ The v3.6 polish makes `?screen=ops&demo=cup` self-contained for judging. An empt
 
 - The Devpost cabinet link gives judges 1-click access to **`2P GHOST DUEL`**, **`4-FAN CUP OPS ↗`**, and **`CROWD WALL ↗`** directly from Attract and the Match Report header while keeping the tactical minimap clear at `1280×800`.
 - **v3.8.0 Match Report Tactical Micro-Meters:** Added calibrated visual bars (`RELAYS HELD` 3-segment bar, `PEAK COMBO` overdrive meter, `ACCURACY` precision bar, `TIME` survival bar) verified in [boothSuite.test.ts](src/boothSuite.test.ts) and [screenshot-results.png](docs_dev/screenshot-results.png).
-- **v3.9.0–v3.10.0 4-Tool Zero-Dependency Junie MCP Server (`.junie/mcp/mcp.json` → `scripts/skyline9-mcp.mjs`):** Exposes `skyline9_simulate_seed`, `skyline9_verify_qr`, `skyline9_cup_bracket`, and **`skyline9_booth_readiness`** (proving 2x bit-exact `45,813` / `S+` replay parity + ISO 18004 QR version 5 + 3-match cup seeding). `tsc --strict` immediately caught both a nullable `MatchResult` check and `Record<'final' | 'sf1' | 'sf2', CupMatch>` key count before bundling (`287/287` Vitest PASS, **`0` bytes diff** on `src/game/engine.ts`).
+- **v3.9.0–v3.10.0 4-Tool Zero-Dependency Junie MCP Server (`.junie/mcp/mcp.json` → `scripts/skyline9-mcp.mjs`):** Exposes `skyline9_simulate_seed`, `skyline9_verify_qr`, `skyline9_cup_bracket`, and **`skyline9_booth_readiness`** (proving 2x bit-exact `45,813` / `S+` replay parity + ISO 18004 QR version 5 + 3-match cup seeding). `tsc --strict` immediately caught both a nullable `MatchResult` check and `Record<'final' | 'sf1' | 'sf2', CupMatch>` key count before bundling, and follow-up audits upgraded `skyline9_cup_bracket` to real 60s fixed-step engine simulation, wired `skyline9_verify_qr` through the live booth URL sanitizer, added abandoned Mini-Cup match recovery (`abortCupMatch`), and resolved undefined `--amber-rgb`/`--mint-rgb` palette tokens across standard & Okabe-Ito A11Y themes (`294/294` Vitest PASS, **`0` bytes diff** on `src/game/engine.ts`).

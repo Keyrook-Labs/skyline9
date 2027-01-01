@@ -4,7 +4,7 @@
 
 **Judging?** [`JUDGE.md`](JUDGE.md) is the 30-second path. [`AI_SHOWCASE.md`](AI_SHOWCASE.md) is the AI workflow story.
 
-**Version 3.10.0 · Wave 24 (`287/287` Vitest PASS · `0` bytes diff on `src/game/engine.ts`)**
+**Version 3.10.0 (`294/294` Vitest PASS · `0` bytes diff on `src/game/engine.ts`)**
 
 A 60-second top-down tactical reflex arcade game built for a **Cloud9 fan booth** at GDC or an esports LAN. Entry for the Cloud9 x JetBrains *Sky's The Limit* Hackathon 2026, Category 3 (Event Mini Game).
 
