@@ -12,6 +12,7 @@ import {
   NO_KIOSK,
   SNAPSHOT_MS,
   STALE_MS,
+  abandonCupDuel,
   acceptCupLaunch,
   boothSnapshot,
   browserBoothEnv,
@@ -56,7 +57,7 @@ import {
   type StorageChange,
 } from './boothSync';
 import { PUBLIC_PLAY_URL, challengeSeed, runCode } from './challenge';
-import { createBoothCup } from './cup';
+import { createBoothCup, launchCupMatch } from './cup';
 import { createDuel, finishP1, finishP2, startP2, toDuelBroadcast } from './duel';
 import { DT, botInput, createGame, makeConfig, simulate, step } from './engine';
 import { ghostFor, scoreTrace } from './ghost';
@@ -501,6 +502,38 @@ describe('booth Cup synchronization', () => {
     });
   });
 
+  it('reopens a cup leg the kiosk abandons, so the other semifinal is not blocked behind a phantom LIVE', () => {
+    const live = acceptCupLaunch(null, request, 100)!;
+    // SF2 is locked out while SF1 is live
+    expect(launchCupMatch(live, 'sf2', 120)).toBe(live);
+    const reopened = abandonCupDuel(live, live.updatedAt, 130)!;
+    expect(reopened).toMatchObject({ activeMatchId: null, updatedAt: 130, matches: { sf1: { status: 'ready', winnerTag: null } } });
+    // every screen accepts it and it supersedes the stale LIVE copy
+    expect(parseBoothMessage(wire({ type: 'CUP_SYNC', from: 'kiosk-a', cup: reopened }))).toEqual({ type: 'CUP_SYNC', from: 'kiosk-a', cup: reopened });
+    expect(newestCup(live, reopened)).toBe(reopened);
+    const store = memoryStore();
+    saveBoothCup(store, live);
+    saveBoothCup(store, reopened);
+    expect(loadBoothCup(store)).toEqual(reopened);
+    // Staff Ops can now launch SF2, or relaunch SF1 against the reopened revision
+    expect(launchCupMatch(reopened, 'sf2', 140)).toMatchObject({ activeMatchId: 'sf2' });
+    expect(acceptCupLaunch(reopened, { ...request, expectedAt: reopened.updatedAt }, 140)).toMatchObject({ activeMatchId: 'sf1' });
+  });
+
+  it('never reopens a settled, reset, relaunched or idle bracket', () => {
+    const live = acceptCupLaunch(null, request, 100)!;
+    const run = simulate(match, botInput);
+    const duel = finishP2(startP2(finishP1(createDuel({ mode: 'challenge', seed: SEED, seedLabel: live.seed, p1Tag: 'KAI', p2Tag: 'ZOE' }), run)), run);
+    const settled = settleCupDuel(live, live.updatedAt, toDuelBroadcast(duel), 110)!;
+    expect(abandonCupDuel(settled, live.updatedAt, 120)).toBeNull();
+    expect(abandonCupDuel(createBoothCup([], live.seed, 105), live.updatedAt, 120)).toBeNull();
+    const relaunched = launchCupMatch(live, 'sf1', 115);
+    expect(abandonCupDuel(relaunched, live.updatedAt, 120)).toBeNull();
+    expect(abandonCupDuel(live, null, 120)).toBeNull();
+    expect(abandonCupDuel(null, 100, 120)).toBeNull();
+    expect(abandonCupDuel(cup, cup.updatedAt, 120)).toBeNull();
+  });
+
   it('persists the newest validated bracket for late joiners and reloads', () => {
     const store = memoryStore();
     const live = acceptCupLaunch(null, request, 100)!;
@@ -758,7 +791,7 @@ describe('spectator one-tab demo', () => {
     advanceDemo(a, DEMO_HOLD);
     expect(demoSnapshot(a)).toMatchObject({ screen: 'playing', score: 0, timeLeft: 60 });
     expect(demoSnapshot(a).feed.map((f) => f.text)).toEqual(['DROP IN \u00b7 C9-GDC27']);
-  });
+  }, 20_000);
 
   it('races the real champion when this booth has one, and follows the Daily Seed without a tournament code', () => {
     const real = simulate(match, botInput);

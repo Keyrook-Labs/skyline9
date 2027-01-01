@@ -23,6 +23,7 @@ import {
 import {
   HEARTBEAT_MS,
   SNAPSHOT_MS,
+  abandonCupDuel,
   acceptCupLaunch,
   boothSnapshot,
   configFromSearch,
@@ -790,8 +791,15 @@ export default function App() {
   const goAttract = useCallback(() => {
     if (entryRef.current.dialled) saveTag();
     applyPending();
-    if (cupDuelRevision.current !== null) setMode(homeModeFor(configRef.current));
+    const cupRevision = cupDuelRevision.current;
     cupDuelRevision.current = null;
+    if (cupRevision !== null) {
+      // a cup leg left before its verdict goes back to READY instead of wedging the bracket on LIVE
+      cupRef.current = newestCup(cupRef.current, loadBoothCup(store));
+      const reopened = abandonCupDuel(cupRef.current, cupRevision, Date.now());
+      if (reopened) syncCupRef.current(reopened);
+      setMode(homeModeFor(configRef.current));
+    }
     setDuel(null);
     feedRef.current.items.length = 0;
     gameRef.current = attractGame(daily.seed);

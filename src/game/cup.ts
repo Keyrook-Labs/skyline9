@@ -66,6 +66,35 @@ export function launchCupMatch(cup: BoothCupState, matchId: CupMatchId, now = 0)
   };
 }
 
+/**
+ * Hand an interrupted live match back to `ready`, so a leg nobody is playing
+ * (Escape, idle timeout, Staff Ops attract) can't wedge the bracket on LIVE and
+ * block the other semifinal.
+ */
+export function abortCupMatch(cup: BoothCupState, matchId: CupMatchId, now = 0): BoothCupState {
+  const match = cup.matches[matchId];
+  if (match.status !== 'live' || cup.activeMatchId !== matchId) return cup;
+  return {
+    ...cup,
+    matches: { ...cup.matches, [matchId]: { ...match, status: 'ready' } },
+    activeMatchId: null,
+    updatedAt: Math.max(cup.updatedAt + 1, now),
+  };
+}
+
+/** True once any leg has been launched or played: tags and seed are then locked. */
+export const cupStarted = (cup: BoothCupState | null): boolean =>
+  !!cup && CUP_MATCH_IDS.some((id) => cup.matches[id].status === 'live' || cup.matches[id].status === 'done');
+
+/**
+ * The bracket Staff Ops shows and launches. A started cup is kept as-is; an
+ * unstarted one is re-seeded on the booth's current seed, so a tournament seed
+ * pushed after the last RESET CUP is the one the Mini-Cup actually plays.
+ */
+export function stagedCup(cup: BoothCupState | null, tags: readonly unknown[], seed: string): BoothCupState {
+  return cup && cupStarted(cup) ? cup : createBoothCup(tags, seed, cup?.updatedAt);
+}
+
 /** Resolve a match once, awarding exact ties to P1 and feeding semifinal winners to their final slots. */
 export function recordCupResult(cup: BoothCupState, matchId: CupMatchId, p1Score: number, p2Score: number, now = 0): BoothCupState {
   const match = cup.matches[matchId];

@@ -10,7 +10,7 @@
  */
 import { RELAYS } from './arena';
 import { challengePartition, challengeUrl, runCode, sanitizeSeedCode, scanUrl } from './challenge';
-import { CUP_MATCH_IDS, createBoothCup, isCupMatchId, launchCupMatch, parseCupBroadcast, recordCupResult, type BoothCupState, type CupMatchId } from './cup';
+import { abortCupMatch, createBoothCup, cupStarted, isCupMatchId, launchCupMatch, parseCupBroadcast, recordCupResult, type BoothCupState, type CupMatchId } from './cup';
 import { ACT_NAMES, formatPoints, paceTarget, rankFor } from './engine';
 import { cleanDuelTag, DEFAULT_P1_TAG, DEFAULT_P2_TAG, parseDuelBroadcast, type DuelBroadcast } from './duel';
 import { liveSplit, type Ghost, type SplitStatus } from './ghost';
@@ -467,8 +467,7 @@ export function newestCup(current: BoothCupState | null, next: BoothCupState | n
 /** Resolve a Staff Ops request against the kiosk's current bracket revision. */
 export function acceptCupLaunch(current: BoothCupState | null, request: Extract<BoothMessage, { type: 'CUP_LAUNCH' }>, now: number): BoothCupState | null {
   if ((current?.updatedAt ?? null) !== request.expectedAt) return null;
-  const started = current && CUP_MATCH_IDS.some((id) => current.matches[id].status === 'live' || current.matches[id].status === 'done');
-  const cup = started ? current : createBoothCup(request.cup.seeds, request.cup.seed, current?.updatedAt);
+  const cup = current && cupStarted(current) ? current : createBoothCup(request.cup.seeds, request.cup.seed, current?.updatedAt);
   const next = launchCupMatch(cup, request.matchId, now);
   return next === cup ? null : next;
 }
@@ -479,6 +478,17 @@ export function settleCupDuel(cup: BoothCupState | null, revision: number | null
   const match = cup.matches[cup.activeMatchId];
   if (match.p1Tag !== duel.p1Tag || match.p2Tag !== duel.p2Tag) return null;
   return recordCupResult(cup, match.id, duel.p1Score, duel.p2Score, now);
+}
+
+/**
+ * The kiosk left a cup duel before its verdict: reopen that exact launched
+ * revision's match. A settled, reset or relaunched bracket has a newer revision
+ * and is left alone.
+ */
+export function abandonCupDuel(cup: BoothCupState | null, revision: number | null, now: number): BoothCupState | null {
+  if (!cup?.activeMatchId || revision === null || cup.updatedAt !== revision) return null;
+  const next = abortCupMatch(cup, cup.activeMatchId, now);
+  return next === cup ? null : next;
 }
 
 // --------------------------------------------------------------- transport

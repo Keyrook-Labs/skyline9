@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createBoothCup, createDemoChampionCup, cupFilename, cupMarkdown, cupTelemetry, demoCupTopFive, launchCupMatch, nextPlayableMatch, parseCupBroadcast, recordCupResult } from './cup';
+import { abortCupMatch, createBoothCup, createDemoChampionCup, cupFilename, cupMarkdown, cupStarted, cupTelemetry, demoCupTopFive, launchCupMatch, nextPlayableMatch, parseCupBroadcast, recordCupResult, stagedCup } from './cup';
 import { buildMatchCard, layoutMatchCard, CARD_SAFE } from './matchCard';
 import { createDuel, finishP1, finishP2, startP2 } from './duel';
 import { botInput, makeConfig, simulate } from './engine';
@@ -24,6 +24,38 @@ describe('4-fan booth cup', () => {
     expect(launchCupMatch(live, 'sf2')).toBe(live);
     expect(launchCupMatch(live, 'sf1', 50).updatedAt).toBe(50);
     expect(cup.matches.sf1.status).toBe('ready');
+  });
+
+  it('returns an interrupted live match to ready without touching finished legs', () => {
+    const cup = fresh();
+    const live = launchCupMatch(cup, 'sf1', 40);
+    const reopened = abortCupMatch(live, 'sf1', 45);
+    expect(reopened).toMatchObject({ activeMatchId: null, updatedAt: 45, matches: { sf1: { status: 'ready', p1Score: null, winnerTag: null } } });
+    expect(parseCupBroadcast(JSON.parse(JSON.stringify(reopened)))).toEqual(reopened);
+    expect(nextPlayableMatch(reopened)?.id).toBe('sf1');
+    expect(launchCupMatch(reopened, 'sf2').activeMatchId).toBe('sf2');
+    // not live, or not the active match: untouched
+    expect(abortCupMatch(cup, 'sf1', 45)).toBe(cup);
+    expect(abortCupMatch(live, 'sf2', 45)).toBe(live);
+    const done = recordCupResult(live, 'sf1', 900, 800, 50);
+    expect(abortCupMatch(done, 'sf1', 55)).toBe(done);
+    // the revision always moves forward, even with a lagging clock
+    expect(abortCupMatch(live, 'sf1', 0).updatedAt).toBe(41);
+  });
+
+  it('stages an unstarted bracket on the booth seed pushed after the last reset, but never re-seeds a started one', () => {
+    const stale = createBoothCup(['ACE', 'FOX', 'KAI', 'ZOE'], 'RUN-0BADF00D', 500);
+    expect(cupStarted(stale)).toBe(false);
+    expect(cupStarted(null)).toBe(false);
+    const staged = stagedCup(stale, stale.seeds, 'C9-GDC27');
+    expect(staged).toMatchObject({ seed: 'C9-GDC27', seeds: ['ACE', 'FOX', 'KAI', 'ZOE'], updatedAt: 500 });
+    expect(stagedCup(null, [], 'C9-GDC27')).toEqual(createBoothCup([], 'C9-GDC27'));
+    const live = launchCupMatch(stale, 'sf1', 600);
+    expect(cupStarted(live)).toBe(true);
+    expect(stagedCup(live, ['AAA', 'BBB', 'CCC', 'DDD'], 'C9-GDC27')).toBe(live);
+    const reopened = abortCupMatch(live, 'sf1', 610);
+    const sf1Done = recordCupResult(launchCupMatch(reopened, 'sf1', 620), 'sf1', 1, 2, 630);
+    expect(stagedCup(sf1Done, [], 'C9-GDC27')).toBe(sf1Done);
   });
 
   it('advances semifinal winners to the right slots in either order and crowns the champion', () => {

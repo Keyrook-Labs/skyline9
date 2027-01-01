@@ -5,10 +5,50 @@
  * brackets without modifying a single byte of src/game/engine.ts.
  */
 import * as readline from 'node:readline';
-import { challengeSeed, challengeUrl } from '../game/challenge';
-import { createBoothCup, recordCupResult } from '../game/cup';
+import { challengeSeed, challengeUrl, sanitizeSeedCode, scanUrl } from '../game/challenge';
+import { CUP_MATCH_IDS, createBoothCup, launchCupMatch, recordCupResult, type BoothCupState } from '../game/cup';
 import { botInput, makeConfig, simulate } from '../game/engine';
+import { DEFAULT_EVENT_LABEL, sanitizeEventLabel } from '../game/leaderboard';
+import { hashString } from '../game/prng';
 import { encodeQr } from '../game/qr';
+import type { GameState, InputFrame } from '../game/types';
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * A fan stand-in for the headless bracket: the booth autopilot with a
+ * tag-seeded trigger discipline (it holds fire for 15–40% of every 1.5–3 s
+ * window), so different tags post different, fully deterministic scores.
+ */
+export function fanPilot(tag: string): (s: GameState) => InputFrame {
+  const h = hashString(`SKYLINE9::FAN::${tag}`);
+  const period = 1.5 + (h % 7) * 0.25;
+  const hold = period * (0.15 + ((h >>> 3) % 6) * 0.05);
+  return (s) => {
+    const input = botInput(s);
+    if (s.t % period < hold) input.fire = false;
+    return input;
+  };
+}
+
+/** Play every leg of a 4-fan cup through the real engine and the real bracket state machine. */
+export function simulateCup(tags: readonly unknown[], seed: string): BoothCupState {
+  let cup = createBoothCup(tags, seed, 1000);
+  const parsed = challengeSeed(cup.seed)!;
+  const config = makeConfig({ mode: 'challenge', seed: parsed.seed, seedLabel: parsed.code });
+  const scores = new Map<string, number>();
+  const scoreOf = (tag: string) => {
+    if (!scores.has(tag)) scores.set(tag, simulate(config, fanPilot(tag)).result?.score ?? 0);
+    return scores.get(tag)!;
+  };
+  for (const id of CUP_MATCH_IDS) {
+    const { p1Tag, p2Tag } = cup.matches[id];
+    if (!p1Tag || !p2Tag) throw new Error(`${id} has no pairing`);
+    const at = cup.updatedAt;
+    cup = recordCupResult(launchCupMatch(cup, id, at + 1), id, scoreOf(p1Tag), scoreOf(p2Tag), at + 2);
+  }
+  return cup;
+}
 
 export const PROTOCOL_VERSION = '2024-11-05';
 export const SERVER_INFO = { name: 'skyline9-mcp', version: '3.10.0' };
@@ -88,12 +128,16 @@ export function executeTool(name: string, args: Record<string, unknown> = {}): u
   }
 
   if (name === 'skyline9_verify_qr') {
-    const seed = typeof args.seed === 'string' && args.seed.trim() ? args.seed.trim() : 'C9-GDC27';
-    const event = typeof args.event === 'string' && args.event.trim() ? args.event.trim() : 'GDC 2027';
+    // verify the link the booth actually prints: the same sanitizers and scanUrl as the wall QR and match card
+    const seed = sanitizeSeedCode(typeof args.seed === 'string' ? args.seed : 'C9-GDC27');
+    if (!seed) throw new Error('seed has no letters or digits, so the booth would not print a challenge QR for it.');
+    const event = sanitizeEventLabel(typeof args.event === 'string' ? args.event : 'GDC 2027');
     const pageUrl = typeof args.pageUrl === 'string' && args.pageUrl.trim() ? args.pageUrl.trim() : 'https://keyrook-labs.github.io/skyline9/';
-    const url = challengeUrl(pageUrl, seed, event);
+    const url = scanUrl(pageUrl, seed, event === DEFAULT_EVENT_LABEL ? null : event);
     const qr = encodeQr(url, 'M');
     return {
+      seed,
+      event,
       url,
       valid: Boolean(qr),
       version: qr?.version ?? null,
@@ -105,26 +149,24 @@ export function executeTool(name: string, args: Record<string, unknown> = {}): u
   if (name === 'skyline9_cup_bracket') {
     const seed = typeof args.seed === 'string' && args.seed.trim() ? args.seed.trim() : 'C9-GDC27';
     const tags = Array.isArray(args.tags) && args.tags.length === 4 ? args.tags : ['KAI', 'ZOE', 'MKO', 'RIN'];
-    let cup = createBoothCup(tags, seed, 1000);
-    cup = recordCupResult(cup, 'sf1', 34200, 29850, 2000);
-    cup = recordCupResult(cup, 'sf2', 31400, 35120, 3000);
-    cup = recordCupResult(cup, 'final', 36840, 35910, 4000);
+    const cup = simulateCup(tags, seed);
     return {
       seed: cup.seed,
       seeds: cup.seeds,
       championTag: cup.championTag,
+      pilots: 'booth autopilot with a tag-seeded trigger discipline; 60 s engine run per leg, ties go to P1',
       matches: cup.matches,
     };
   }
 
   if (name === 'skyline9_booth_readiness') {
     const seed = typeof args.seed === 'string' && args.seed.trim() ? args.seed.trim() : 'C9-GDC27';
-    const event = typeof args.event === 'string' && args.event.trim() ? args.event.trim() : 'GDC 2027';
+    const event = sanitizeEventLabel(typeof args.event === 'string' ? args.event : 'GDC 2027');
     const parsed = challengeSeed(seed) ?? challengeSeed('C9-GDC27')!;
     const runA = simulate(makeConfig({ mode: 'challenge', seed: parsed.seed, seedLabel: parsed.code }), botInput).result;
     const runB = simulate(makeConfig({ mode: 'challenge', seed: parsed.seed, seedLabel: parsed.code }), botInput).result;
     const determinismVerified = Boolean(runA && runB && runA.score === runB.score && runA.rank === runB.rank && runA.relaysHeld === runB.relaysHeld);
-    const qrUrl = challengeUrl('https://keyrook-labs.github.io/skyline9/', parsed.code, event);
+    const qrUrl = challengeUrl('https://keyrook-labs.github.io/skyline9/', parsed.code, event === DEFAULT_EVENT_LABEL ? null : event);
     const qr = encodeQr(qrUrl, 'M');
     const cup = createBoothCup(['KAI', 'ZOE', 'MKO', 'RIN'], parsed.code, 1000);
     const cupMatchCount = Object.keys(cup.matches).length;
@@ -149,11 +191,15 @@ export interface JsonRpcRequest {
   jsonrpc?: string;
   id?: string | number | null;
   method?: string;
-  params?: Record<string, unknown>;
+  params?: unknown;
 }
 
-export function handleMcpRequest(msg: JsonRpcRequest): Record<string, unknown> | null {
-  const { method, id = null, params = {} } = msg;
+export function handleMcpRequest(raw: JsonRpcRequest | unknown): Record<string, unknown> | null {
+  // `params: null` or a non-object line must still get an answer, or the IDE waits on that id forever
+  if (!isRecord(raw)) return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
+  const msg = raw as JsonRpcRequest;
+  const { method, id = null } = msg;
+  const params = isRecord(msg.params) ? msg.params : {};
   if (method === 'notifications/initialized') return null;
   if (method === 'initialize') {
     return {
@@ -166,7 +212,7 @@ export function handleMcpRequest(msg: JsonRpcRequest): Record<string, unknown> |
   if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
   if (method === 'tools/call') {
     const toolName = String(params.name ?? '');
-    const toolArgs = (params.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as Record<string, unknown>;
+    const toolArgs = isRecord(params.arguments) ? params.arguments : {};
     try {
       const data = executeTool(toolName, toolArgs);
       return {

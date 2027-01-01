@@ -35,7 +35,7 @@ import {
 } from './game/boothSync';
 import { EVENT_LABEL_MAX, DEFAULT_EVENT_LABEL, STORAGE_KEY, browserStore, clearPartition, ladderPartition, loadBoard } from './game/leaderboard';
 import { SEED_CODE_MAX, challengePartition } from './game/challenge';
-import { CUP_MATCH_IDS, DEFAULT_CUP_TAGS, createBoothCup, createDemoChampionCup, cupFilename, cupMarkdown, cupTelemetry, demoCupTopFive, type CupMatchId } from './game/cup';
+import { DEFAULT_CUP_TAGS, createBoothCup, createDemoChampionCup, cupFilename, cupMarkdown, cupStarted, cupTelemetry, demoCupTopFive, stagedCup, type CupMatchId } from './game/cup';
 import { cleanDuelTag, DEFAULT_P1_TAG, DEFAULT_P2_TAG } from './game/duel';
 import { ROMAN, formatScore, rankTone } from './game/matchCard';
 import { dailySeed } from './game/prng';
@@ -126,9 +126,9 @@ export default function OpsConsole() {
   const live = kioskLive(kiosk, performance.now());
   const snapshot = live ? kiosk.snapshot : null;
   const preview = normalizeConfig(draft.event, draft.seed);
-  const cupStarted = cup && CUP_MATCH_IDS.some((id) => cup.matches[id].status === 'live' || cup.matches[id].status === 'done');
-  const cupTags = cupStarted ? cup.seeds : cupDraft ?? cup?.seeds ?? DEFAULT_CUP_TAGS;
-  const bracket = cupStarted ? cup : createBoothCup(cupTags, cup?.seed ?? home.code, cup?.updatedAt);
+  const started = cupStarted(cup);
+  const cupTags = started && cup ? cup.seeds : cupDraft ?? cup?.seeds ?? DEFAULT_CUP_TAGS;
+  const bracket = stagedCup(cup, cupTags, home.code);
   const demoBoard = demoCupParam && !savedBoard.length
     ? demoCupTopFive(bracket, ladderPartition(config.event, challengePartition(bracket.seed)))
     : [];
@@ -176,7 +176,7 @@ export default function OpsConsole() {
   };
 
   const resetCup = () => {
-    if (cupStarted && armed !== 'cup') return arm('cup');
+    if (started && armed !== 'cup') return arm('cup');
     arm(null);
     const latest = newestCup(cup, loadBoothCup(store));
     const next = createBoothCup(cupTags, home.code, Math.max(Date.now(), (latest?.updatedAt ?? 0) + 1));
@@ -501,7 +501,7 @@ export default function OpsConsole() {
                   value={tag}
                   maxLength={3}
                   placeholder={DEFAULT_CUP_TAGS[i]}
-                  readOnly={!!cupStarted}
+                  readOnly={started}
                   spellCheck={false}
                   autoComplete="off"
                   onChange={(e) => {
