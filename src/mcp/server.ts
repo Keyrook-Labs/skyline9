@@ -1,17 +1,21 @@
 /**
  * Zero-dependency JSON-RPC 2.0 stdio MCP Server for SKYLINE 9 // RELAY OVERRIDE.
- * Lets JetBrains Junie / Rider / WebStorm simulate deterministic 60s seeds,
- * verify ISO 18004 Reed-Solomon challenge QR codes, and build 4-fan Mini-Cup
- * brackets without modifying a single byte of src/game/engine.ts.
+ * Junie can rehearse the booth, duels and cups and audit real match telemetry
+ * in WebStorm / Rider without a browser or a running kiosk.
  */
 import * as readline from 'node:readline';
+import { crownStatus } from '../game/boothSync';
 import { challengeSeed, challengeUrl, sanitizeSeedCode, scanUrl } from '../game/challenge';
 import { CUP_MATCH_IDS, createBoothCup, launchCupMatch, recordCupResult, type BoothCupState } from '../game/cup';
-import { botInput, makeConfig, simulate } from '../game/engine';
+import { cleanDuelTag, createDuel, finishP1, finishP2, startP2, toDuelBroadcast } from '../game/duel';
+import { botInput, makeConfig, MATCH_SECONDS, simulate } from '../game/engine';
+import { scoreTrace, splitDelta } from '../game/ghost';
 import { DEFAULT_EVENT_LABEL, sanitizeEventLabel } from '../game/leaderboard';
+import { buildMatchCard } from '../game/matchCard';
 import { hashString } from '../game/prng';
 import { encodeQr } from '../game/qr';
-import type { GameState, InputFrame } from '../game/types';
+import { eventTotals } from '../game/telemetry';
+import type { GameState, InputFrame, MatchResult } from '../game/types';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -50,8 +54,83 @@ export function simulateCup(tags: readonly unknown[], seed: string): BoothCupSta
   return cup;
 }
 
+const DEFAULT_SEED = 'C9-GDC27';
+const P1 = 'C9A';
+const P2 = 'C9B';
+
+function challengeConfig(raw: unknown) {
+  const { seed, code } = challengeSeed(typeof raw === 'string' ? raw : null) ?? challengeSeed(DEFAULT_SEED)!;
+  return { mode: 'challenge' as const, seed, seedLabel: code };
+}
+
+function simulateDuel(args: Record<string, unknown>) {
+  const challenge = challengeConfig(args.seed);
+  const config = makeConfig(challenge);
+  const duel = createDuel({
+    ...challenge,
+    p1Tag: cleanDuelTag(args.p1Tag, P1),
+    p2Tag: cleanDuelTag(args.p2Tag, P2),
+  });
+  const live = startP2(finishP1(duel, simulate(config, fanPilot(duel.p1Tag))));
+  if (!live.p1Ghost || !live.p1) throw new Error('Missing P1 ghost at handoff.');
+
+  // The wall compares live ticks with P1's posted total. Finish bonuses arrive
+  // on the results screen, after the last call to the playing policy.
+  const broadcast = toDuelBroadcast(live);
+  const pilot = fanPilot(live.p2Tag);
+  let crownBannerTriggered = false;
+  const run = simulate(config, (s) => {
+    crownBannerTriggered ||= !!crownStatus({ screen: 'playing', duel: broadcast, score: s.score, ladder: [] });
+    return pilot(s);
+  });
+  if (!run.result) throw new Error('Missing P2 result.');
+  const decided = finishP2(live, run);
+  const verdict = buildMatchCard(run.result, {
+    duel: decided, tag: decided.p2Tag, replay: challenge.seedLabel, event: DEFAULT_EVENT_LABEL, date: '', link: '',
+  }).duel;
+  if (!verdict) throw new Error('Missing duel verdict.');
+
+  // The split instead races the same second of the recorded flight.
+  const { trace } = live.p1Ghost;
+  const firstLead = scoreTrace(run.result.timeline).findIndex((score, t) => splitDelta(trace, t, score).status === 'ahead');
+  return {
+    seed: challenge.seedLabel, numericSeed: challenge.seed,
+    p1Tag: live.p1Tag, p2Tag: live.p2Tag,
+    p1Score: live.p1.score, p2Score: run.result.score,
+    winnerTag: verdict.winner === 'tie' ? null : verdict.winner === 'p1' ? live.p1Tag : live.p2Tag,
+    margin: verdict.margin,
+    overtakeTimeSec: firstLead < 0 ? null : firstLead,
+    crownBannerTriggered,
+    souvenirVerdict: verdict.stamp,
+  };
+}
+
+/** Audit seconds ending in each act. The t=0 baseline carries no elapsed time. */
+export function auditTelemetry(result: MatchResult) {
+  const { timeline, stats } = result;
+  const acts = [[0, 20], [20, 45], [45, MATCH_SECONDS]].map(([startSec, endSec], i) => {
+    const samples = timeline.filter((s) => s.t > startSec && s.t <= endSec);
+    return {
+      act: i + 1, startSec, endSec, sampleCount: samples.length,
+      minRelay: samples.length ? Math.min(...samples.map((s) => s.minRelay)) : null,
+      meanRelay: samples.length ? Number((samples.reduce((sum, s) => sum + s.avgRelay, 0) / samples.length).toFixed(2)) : null,
+    };
+  });
+  const { lockBreak, shieldCrack, jamCut, breach } = eventTotals(timeline);
+  const complete = timeline.length === MATCH_SECONDS + 1 && timeline.every((s, t) => s.t === t);
+  const consistent = lockBreak === stats.locksBroken && shieldCrack === stats.breachersCracked
+    && jamCut === stats.jammersCancelled && breach === stats.breaches;
+  return {
+    seed: result.seedLabel, score: result.score,
+    acts, peakCombo: stats.peakCombo, overdriveCount: stats.coresGrabbed,
+    parries: lockBreak + shieldCrack + jamCut, lockBreaks: lockBreak, flashCracks: shieldCrack, jamCuts: jamCut, breaches: breach,
+    highlights: result.highlights,
+    balanceVerdict: complete && consistent && result.survived && breach === 0 ? 'TOURNAMENT_READY' : 'REVIEW_REQUIRED',
+  };
+}
+
 export const PROTOCOL_VERSION = '2024-11-05';
-export const SERVER_INFO = { name: 'skyline9-mcp', version: '3.10.0' };
+export const SERVER_INFO = { name: 'skyline9-mcp', version: '3.11.0' };
 
 export const TOOLS = [
   {
@@ -99,6 +178,28 @@ export const TOOLS = [
         seed: { type: 'string', default: 'C9-GDC27' },
         event: { type: 'string', default: 'GDC 2027' },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'skyline9_duel_simulate',
+    description: 'Race two tag-seeded pilots on one challenge. Report the first 1 Hz ghost lead, live crown against the posted total, and exact souvenir verdict.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        seed: { type: 'string', default: DEFAULT_SEED },
+        p1Tag: { type: 'string', default: P1 },
+        p2Tag: { type: 'string', default: P2 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'skyline9_telemetry_audit',
+    description: 'Audit a 60-second autopilot run for relay integrity by act, peak combo, Overdrive pickups, counters, breaches, clutch times and booth balance.',
+    inputSchema: {
+      type: 'object',
+      properties: { seed: { type: 'string', default: DEFAULT_SEED } },
       additionalProperties: false,
     },
   },
@@ -182,6 +283,15 @@ export function executeTool(name: string, args: Record<string, unknown> = {}): u
       qrSize: qr?.size ?? null,
       cupMatches: cupMatchCount,
     };
+  }
+
+  if (name === 'skyline9_duel_simulate') return simulateDuel(args);
+
+  if (name === 'skyline9_telemetry_audit') {
+    const config = makeConfig(challengeConfig(args.seed));
+    const { result } = simulate(config, botInput);
+    if (!result) throw new Error('Simulation did not produce a MatchResult.');
+    return { numericSeed: config.seed, ...auditTelemetry(result) };
   }
 
   throw new Error(`Unknown MCP tool: ${name}`);

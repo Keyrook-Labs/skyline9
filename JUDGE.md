@@ -1,27 +1,37 @@
-# SKYLINE 9 // RELAY OVERRIDE: 30-second judge fast path
+# SKYLINE 9 // RELAY OVERRIDE · 30-second judge path
 
-**v3.5.0 · Wave 17 · Category 3 Event Mini Game**
+**Wave 32 · v3.11.0 · Cloud9 × JetBrains Sky’s The Limit Hackathon 2026**
 
-**Play now:** <https://keyrook-labs.github.io/skyline9/> (no login, no install, 60-second runs)
+Category 3 Event Mini Game · $1,000 Best AI-Powered Workflow Story
 
-**Local v3.3.0 build:** Run `python3 -m http.server 8080 -d docs`, then use `http://localhost:8080/` with the query strings below. The Pages bundle loads over HTTP.
+[Open the GitHub Pages cabinet](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027) on a 1280×800 display. No sign-in or installation is required. The **Booth Suite** on Attract gives you three one-click choices before you start playing.
 
-| # | Open | Do | What you see |
-| --- | --- | --- | --- |
-| 1 | [`?seed=C9-GDC27&event=GDC+2027`](https://keyrook-labs.github.io/skyline9/?seed=C9-GDC27&event=GDC+2027) | Press any key. `WASD` moves, click fires, `Space` smokes, `E` flashes. | A 60-second relay defence, then a Match Report with rank, telemetry and a challenge QR. |
-| 2 | Same tab | Type `C9X`, `Enter`, then `R`. | **The `#1 C9X` ghost drone** flies your first run beside you, with a live `+ / −  vs #1` split. `H` hides and shows it. (If another run already leads this seed, you race that one.) |
-| 3 | [`?screen=spectator&demo=duel`](https://keyrook-labs.github.io/skyline9/?screen=spectator&demo=duel) | Watch P2 cross P1's score. | **2-Player Booth Duel + Live Crown Banner on the Overhead Crowd Wall:** `C9B` racing `C9A`'s real 10 Hz ghost live on the exact same seed, triggering the emerald `LEAD TAKEN` / `NEW BOOTH RECORD` crown ribbon when the leader is overtaken. |
-| 4 | [`?preview=duel`](https://keyrook-labs.github.io/skyline9/?preview=duel) | Hover or click a **Peak Clutch Highlight**, then click **Download Card (.PNG)**. | The telemetry cursor moves to the highlight's match timestamp. The souvenir PNG carries the duel verdict, same-seed margin, and challenge QR. |
-| 5 | [`?screen=ops&demo=cup`](https://keyrook-labs.github.io/skyline9/?screen=ops&demo=cup) | Inspect the crowned 4-Fan Mini-Cup bracket (`SF1`, `SF2`, `GRAND FINAL`, `CHAMPION MKO`) and click **EXPORT CUP (.MD)** or **COPY RECAP**, or open [`?screen=spectator&demo=cup`](https://keyrook-labs.github.io/skyline9/?screen=spectator&demo=cup) for the live Jumbotron Grand Final. | **Booth Staff Ops + Mini-Cup OS:** zero-Wi-Fi 4-fan bracket orchestration, custom P1/P2 fan tags beamed over `BroadcastChannel`, Cup Markdown export, Top-5 CSV export, and Souvenir PNG Champion cards. |
-| 6 | [`?touch=1`](https://keyrook-labs.github.io/skyline9/?touch=1) | Or scan a Match Report's QR with a phone. | The dual-thumb deck: movement stick, **FIRE**, **SMOKE**, **FLASH**. |
-| 7 | Live game | Crack a shield with Arc Flash or trigger Overdrive. Toggle **A11Y** with `C` and sound with `M`. | A short impact hold and directional kick with motion enabled. The Act III heartbeat follows the SFX toggle. |
+| Try | What to look for |
+| --- | --- |
+| **2P GHOST DUEL** | Two players take turns on the same seed. P2 races P1’s 10 Hz flight and 1 Hz score trace. For the finish, [open the duel report](https://keyrook-labs.github.io/skyline9/?preview=duel&seed=C9-GDC27) and download the card with the winner, margin and challenge QR. |
+| [**4-FAN CUP OPS ↗**](https://keyrook-labs.github.io/skyline9/?screen=ops&demo=cup) | Follow SF1 and SF2 through the Grand Final to crowned champion **MKO**. Click **POSTER (.PNG)** for the 1200×675 Mini-Cup poster. **RECAP (.MD)** and **COPY RECAP** share the results as text. |
+| [**CROWD WALL ↗**](https://keyrook-labs.github.io/skyline9/?screen=spectator&demo=cup) | Watch the Grand Final demo in progress. The bracket, score split and relay pillars let the queue follow KAI vs MKO. |
+| [**Match Report preview**](https://keyrook-labs.github.io/skyline9/?preview=results&seed=C9-GDC27) | Check the calibrated micro-meters for relays held (3 segments), peak combo (full at 25), accuracy (100%) and time (60 s). Select a Peak Clutch Highlight to move the telemetry cursor to its exact timestamp. Scan the QR to play those waves on a phone. |
 
-## See the wall follow you live (one minute)
+## Play a full round or run the live wall
 
-1. Open [`?booth=1&seed=C9-GDC27&event=GDC+2027`](https://keyrook-labs.github.io/skyline9/?booth=1&seed=C9-GDC27&event=GDC+2027) and click **WALL** (bottom right).
-2. Drag the wall tab into its own window and put the two side by side. Browsers pause hidden tabs, so both need to be visible.
-3. Click the game window and play. The wall follows about ten times a second. Click **OPS** to watch the kiosk from a third window.
+Press a key on Attract. Move with **WASD**, aim and fire with the mouse, smoke with **Space** and flash with **E**. **C** toggles A11Y and **M** toggles SFX. Enter a three-character tag after the run, press **Enter**, then **R** to race the seeded ladder leader. **H** toggles the ghost.
 
-The windows talk through the browser's `BroadcastChannel`, so no data leaves the computer and they stay in sync with Wi-Fi off. That also means they must be windows of one browser profile on one computer, such as a booth PC driving two or three displays.
+For a live broadcast, open the [kiosk](https://keyrook-labs.github.io/skyline9/?booth=1&seed=C9-GDC27&event=GDC+2027), [live wall](https://keyrook-labs.github.io/skyline9/?screen=spectator) and [Staff Ops](https://keyrook-labs.github.io/skyline9/?screen=ops) in separate windows. Keep the windows visible in one browser profile on the same machine. The local channel uses `BroadcastChannel` with a storage-event fallback. The Cup links above are self-contained demos.
 
-More: [README](README.md) · [AI workflow story](AI_SHOWCASE.md)
+## Inspect the AI workflow in WebStorm or Rider
+
+The six-tool Junie MCP server runs locally from the checkout. [Junie’s configuration](.junie/mcp/mcp.json) and the [shared Node run configuration](.idea/runConfigurations/SKYLINE9_MCP_Server.xml) both launch `node scripts/skyline9-mcp.mjs` from the project root. The bundled server needs only Node. The browser cabinet works independently.
+
+| Ask Junie to run | Evidence on the default seed `C9-GDC27` |
+| --- | --- |
+| `skyline9_simulate_seed` | The 60-second autopilot scores **45,813** at **S+**. |
+| `skyline9_verify_qr` | The sanitized challenge URL encodes as a version 5, level M QR for GDC 2027. |
+| `skyline9_cup_bracket` | Four tag-driven pilots play two semifinals and a final on one seed. |
+| `skyline9_booth_readiness` | Two runs agree on score, rank and relays held. QR encoding and three-match bracket creation succeed. |
+| `skyline9_duel_simulate` | C9B first leads C9A’s trace at **35 s**, triggers the live crown and wins **38,681 to 32,996**. The tool returns the souvenir card’s exact verdict. |
+| `skyline9_telemetry_audit` | The audit covers **20 + 25 + 15** seconds, counts six parries and zero breaches, and reports `TOURNAMENT_READY`. |
+
+**Wave 32 checks** · 306/306 Vitest tests across 6 files, including 17 MCP tests. `git diff HEAD -- src/game/engine.ts | wc -c` returned **0 bytes**.
+
+To inspect this checkout’s v3.11.0 Pages build, run `python3 -m http.server 8080 -d docs` and open [localhost:8080](http://localhost:8080/) with the same query strings. [AI workflow story](AI_SHOWCASE.md) · [Setup and tool inputs](README.md#junie-mcp-server)

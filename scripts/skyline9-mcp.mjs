@@ -1,94 +1,5 @@
 #!/usr/bin/env node
 import * as readline from "node:readline";
-// src/game/prng.ts
-/**
-* Deterministic randomness for SKYLINE 9.
-*
-* Mulberry32 is a tiny 32-bit PRNG with a full 2^32 period, good statistical
-* quality for gameplay, and (crucially) identical output on every JS engine.
-* Two fans at the booth playing the same Daily Seed face the exact same
-* wave schedule, spawn lanes and core drops.
-*/
-/** Advance a Mulberry32 state once. Returns [value in [0,1), nextState]. */
-function mulberryStep(state) {
-	const next = state + 0x6d2b79f5 | 0;
-	let t = Math.imul(next ^ next >>> 15, 1 | next);
-	t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
-	return [((t ^ t >>> 14) >>> 0) / 4294967296, next];
-}
-/** Closure-style Mulberry32 generator. */
-function mulberry32(seed) {
-	let s = seed | 0;
-	return () => {
-		const [v, n] = mulberryStep(s);
-		s = n;
-		return v;
-	};
-}
-/** Draw from an RNG stored on a plain object (mutates holder.rng). */
-function nextRandom(holder) {
-	const [v, n] = mulberryStep(holder.rng);
-	holder.rng = n;
-	return v;
-}
-/** FNV-1a 32-bit string hash. */
-function hashString(input) {
-	let h = 0x811c9dc5;
-	for (let i = 0; i < input.length; i++) {
-		h ^= input.charCodeAt(i);
-		h = Math.imul(h, 16777619);
-	}
-	return h >>> 0;
-}
-/** Codes minted for Daily Seed and Open Play runs carry the raw 32-bit seed, so their links replay exactly. */
-const RUN_CODE = /^RUN-([0-9A-F]{8})$/;
-/**
-* `?seed=` value → safe `[A-Z0-9-]` code of at most 16 characters; everything
-* else is dropped. Returns null when no letter or digit survives.
-*/
-function sanitizeSeedCode(raw) {
-	const clean = (raw ?? "").replace(/[^A-Za-z0-9-]/g, "").toUpperCase().slice(0, 16);
-	return /[A-Z0-9]/.test(clean) ? clean : null;
-}
-/** Deterministic seed for a raw `?seed=` value, or null when the value is unusable. */
-function challengeSeed(raw) {
-	const code = sanitizeSeedCode(raw);
-	if (!code) return null;
-	const run = RUN_CODE.exec(code);
-	return {
-		code,
-		seed: run ? parseInt(run[1], 16) >>> 0 : hashString(`SKYLINE9::CHALLENGE::${code}`)
-	};
-}
-/** The public build: where a scanned code lands when a phone can't reach this page. */
-const PUBLIC_PLAY_URL = "https://keyrook-labs.github.io/skyline9/";
-/** False for `file:`, localhost, bare machine names and private-network or IPv6-literal hosts. */
-function reachableFromPhone({ protocol, hostname }) {
-	if (protocol !== "https:" && protocol !== "http:") return false;
-	if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname)) return !/^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(hostname);
-	return !hostname.startsWith("[") && hostname.includes(".") && !/\.(local|localhost|lan|internal|home\.arpa)\.?$/.test(hostname);
-}
-/**
-* The challenge link a QR code carries. Fans scan it off a screen or a shared
-* card, so a cabinet running from disk, localhost or a LAN address points them
-* at the public build instead.
-*/
-const scanUrl = (pageUrl, code, event) => challengeUrl(reachableFromPhone(new URL(pageUrl)) ? pageUrl : PUBLIC_PLAY_URL, code, event);
-/**
-* Replayable `?seed=…&event=…` link to the current page. `booth` adds `booth=1`
-* for setting up another cabinet; a null code leaves it on the Daily Seed. Other
-* query hooks (`?qa`, `?warm`, `?preview`) and the hash are dropped.
-*/
-function challengeUrl(pageUrl, code, event, { booth = false } = {}) {
-	const url = new URL(pageUrl);
-	const query = new URLSearchParams();
-	if (code) query.set("seed", code);
-	if (event) query.set("event", event);
-	if (booth) query.set("booth", "1");
-	url.search = query.toString();
-	url.hash = "";
-	return url.toString();
-}
 // src/game/arena.ts
 const WORLD = {
 	w: 1280,
@@ -464,6 +375,95 @@ function steerPoint(from, to, radius) {
 	}
 	return best ?? to;
 }
+// src/game/prng.ts
+/**
+* Deterministic randomness for SKYLINE 9.
+*
+* Mulberry32 is a tiny 32-bit PRNG with a full 2^32 period, good statistical
+* quality for gameplay, and (crucially) identical output on every JS engine.
+* Two fans at the booth playing the same Daily Seed face the exact same
+* wave schedule, spawn lanes and core drops.
+*/
+/** Advance a Mulberry32 state once. Returns [value in [0,1), nextState]. */
+function mulberryStep(state) {
+	const next = state + 0x6d2b79f5 | 0;
+	let t = Math.imul(next ^ next >>> 15, 1 | next);
+	t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+	return [((t ^ t >>> 14) >>> 0) / 4294967296, next];
+}
+/** Closure-style Mulberry32 generator. */
+function mulberry32(seed) {
+	let s = seed | 0;
+	return () => {
+		const [v, n] = mulberryStep(s);
+		s = n;
+		return v;
+	};
+}
+/** Draw from an RNG stored on a plain object (mutates holder.rng). */
+function nextRandom(holder) {
+	const [v, n] = mulberryStep(holder.rng);
+	holder.rng = n;
+	return v;
+}
+/** FNV-1a 32-bit string hash. */
+function hashString(input) {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < input.length; i++) {
+		h ^= input.charCodeAt(i);
+		h = Math.imul(h, 16777619);
+	}
+	return h >>> 0;
+}
+/** Codes minted for Daily Seed and Open Play runs carry the raw 32-bit seed, so their links replay exactly. */
+const RUN_CODE = /^RUN-([0-9A-F]{8})$/;
+/**
+* `?seed=` value → safe `[A-Z0-9-]` code of at most 16 characters; everything
+* else is dropped. Returns null when no letter or digit survives.
+*/
+function sanitizeSeedCode(raw) {
+	const clean = (raw ?? "").replace(/[^A-Za-z0-9-]/g, "").toUpperCase().slice(0, 16);
+	return /[A-Z0-9]/.test(clean) ? clean : null;
+}
+/** Deterministic seed for a raw `?seed=` value, or null when the value is unusable. */
+function challengeSeed(raw) {
+	const code = sanitizeSeedCode(raw);
+	if (!code) return null;
+	const run = RUN_CODE.exec(code);
+	return {
+		code,
+		seed: run ? parseInt(run[1], 16) >>> 0 : hashString(`SKYLINE9::CHALLENGE::${code}`)
+	};
+}
+/** The public build: where a scanned code lands when a phone can't reach this page. */
+const PUBLIC_PLAY_URL = "https://keyrook-labs.github.io/skyline9/";
+/** False for `file:`, localhost, bare machine names and private-network or IPv6-literal hosts. */
+function reachableFromPhone({ protocol, hostname }) {
+	if (protocol !== "https:" && protocol !== "http:") return false;
+	if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname)) return !/^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(hostname);
+	return !hostname.startsWith("[") && hostname.includes(".") && !/\.(local|localhost|lan|internal|home\.arpa)\.?$/.test(hostname);
+}
+/**
+* The challenge link a QR code carries. Fans scan it off a screen or a shared
+* card, so a cabinet running from disk, localhost or a LAN address points them
+* at the public build instead.
+*/
+const scanUrl = (pageUrl, code, event) => challengeUrl(reachableFromPhone(new URL(pageUrl)) ? pageUrl : PUBLIC_PLAY_URL, code, event);
+/**
+* Replayable `?seed=…&event=…` link to the current page. `booth` adds `booth=1`
+* for setting up another cabinet; a null code leaves it on the Daily Seed. Other
+* query hooks (`?qa`, `?warm`, `?preview`) and the hash are dropped.
+*/
+function challengeUrl(pageUrl, code, event, { booth = false } = {}) {
+	const url = new URL(pageUrl);
+	const query = new URLSearchParams();
+	if (code) query.set("seed", code);
+	if (event) query.set("event", event);
+	if (booth) query.set("booth", "1");
+	url.search = query.toString();
+	url.hash = "";
+	return url.toString();
+}
 /** A higher action wins its 0.1 s window. */
 const POSE_ACTION = {
 	none: 0,
@@ -540,6 +540,12 @@ const RELAY_DAMAGE = {
 };
 /** Breacher front shield covers ±65° around its facing. */
 const SHIELD_COS = Math.cos(65 * Math.PI / 180);
+const MODE_NAMES = {
+	daily: "DAILY SEED",
+	open: "OPEN PLAY",
+	challenge: "CHALLENGE SEED",
+	attract: "AUTOPILOT"
+};
 const ACT_NAMES = {
 	1: "OPENING CONTACT",
 	2: "MID-ROUND SPLIT",
@@ -569,6 +575,7 @@ function rankFor(score) {
 	for (const [rank, min] of RANK_THRESHOLDS) if (score >= min) return rank;
 	return "C";
 }
+const formatPoints = (n) => Math.max(0, Math.round(n)).toLocaleString("en-US");
 /** Deterministic wave schedule for a seed: same seed → same 60 seconds. */
 function buildSchedule(seed) {
 	const rng = mulberry32(seed ^ 0x9e3779b9);
@@ -1659,12 +1666,85 @@ function botInput(s) {
 	}
 	return input;
 }
+/**
+* Score at each whole second, index = t. An overrun's fractional closing sample
+* lands on the next whole second, and that final score holds from there.
+*/
+function scoreTrace(timeline) {
+	const out = [];
+	for (const s of timeline) {
+		const t = Math.ceil(s.t - 1e-6);
+		if (t < 61) out[t] = Math.max(0, Math.round(s.score));
+	}
+	return out;
+}
+/** The split at whole second `second`. A trace that ended early holds its final score. */
+function splitDelta(trace, second, score, rivalLabel = "#1") {
+	if (!trace?.length) return {
+		status: "no-trace",
+		delta: 0,
+		text: "RANK PACE"
+	};
+	const at = Math.max(0, Math.min(trace.length - 1, Math.floor(second + 1e-6)));
+	const delta = Math.round(score) - trace[at];
+	return {
+		status: delta > 0 ? "ahead" : delta < 0 ? "behind" : "tied",
+		delta,
+		text: `${delta > 0 ? "+" : delta < 0 ? "−" : "±"}${formatPoints(Math.abs(delta))} vs ${rivalLabel}`
+	};
+}
+/** base64url, so a stored flight is plain JSON with nothing to escape. */
+const DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+/** Format tag at the head of a stored flight. */
+const POSE_TAG = "1.";
+const POSE_SHAPE = /^1\.(?:[A-Za-z0-9_-]{4})+$/;
+/** Longest stored flight: the tag, then 4 characters for each of 601 samples. */
+const POSE_CHARS_MAX = 2406;
+/** Quantisation: x in 9 bits (2.5 px steps), y in 8 (2.8 px), aim in 5 (11.25°). */
+const X_STEPS = 511;
+const Y_STEPS = 255;
+const AIM_STEPS = 32;
+/** Pack a flight into one string, 24 bits a sample: x 9, y 8, aim 5, action 2. A 60 s run is 2.4 KB. */
+function encodePose(samples) {
+	let out = POSE_TAG;
+	for (const p of samples.slice(0, 601)) {
+		const x = Math.round(clamp(p.x / WORLD.w, 0, 1) * X_STEPS);
+		const y = Math.round(clamp(p.y / WORLD.h, 0, 1) * Y_STEPS);
+		const turns = p.aim / (2 * Math.PI);
+		const aim = Math.round((turns - Math.floor(turns)) * AIM_STEPS) % AIM_STEPS;
+		const bits = x << 15 | y << 7 | aim << 2 | p.action;
+		out += DIGITS[bits >> 18] + DIGITS[bits >> 12 & 63] + DIGITS[bits >> 6 & 63] + DIGITS[bits & 63];
+	}
+	return out;
+}
+/** Stored flights are untrusted: the format tag and 1..601 whole base64url samples, or nothing. */
+function sanitizePose(raw) {
+	return typeof raw === "string" && raw.length <= POSE_CHARS_MAX && POSE_SHAPE.test(raw) ? raw : void 0;
+}
+/** Unpack a stored flight; empty if it fails validation. Every 24-bit group lands inside the arena. */
+function decodePose(raw) {
+	const pose = sanitizePose(raw);
+	if (!pose) return [];
+	const out = [];
+	for (let i = 2; i < pose.length; i += 4) {
+		let bits = 0;
+		for (let j = 0; j < 4; j++) bits = bits << 6 | DIGITS.indexOf(pose[i + j]);
+		out.push({
+			x: (bits >> 15) / X_STEPS * WORLD.w,
+			y: (bits >> 7 & 255) / Y_STEPS * WORLD.h,
+			aim: angleDiff(0, (bits >> 2 & 31) / AIM_STEPS * 2 * Math.PI),
+			action: bits & 3
+		});
+	}
+	return out;
+}
 // src/game/leaderboard.ts
 /** Uppercase A-Z / 0-9, exactly 3 characters. Returns null if not enough characters. */
 function sanitizeTag(raw) {
 	const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3);
 	return clean.length === 3 ? clean : null;
 }
+const DEFAULT_EVENT_LABEL = "SKY’S THE LIMIT 2026";
 /**
 * Booth event label from `?event=GDC+2027`: upper-case, a safe glyph set
 * (letters, digits, space and ' . - # / + & :), collapsed whitespace, 24 chars.
@@ -1673,11 +1753,116 @@ function sanitizeTag(raw) {
 function sanitizeEventLabel(raw) {
 	return (raw ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[\u2018\u2019`]/g, "'").replace(/[^A-Z0-9 '.\-#/+&:]/g, " ").replace(/\s+/g, " ").trim().slice(0, 24).trim() || "SKY’S THE LIMIT 2026";
 }
-// src/game/duel.ts
 function cleanDuelTag(raw, fallback) {
 	if (typeof raw !== "string") return fallback;
 	const s = sanitizeTag(raw);
 	return s && s.length === 3 ? s : fallback;
+}
+function createDuel(opts) {
+	return {
+		stage: "p1_live",
+		mode: opts.mode,
+		seed: opts.seed >>> 0,
+		seedLabel: opts.seedLabel,
+		p1Tag: cleanDuelTag(opts.p1Tag, "P01"),
+		p2Tag: cleanDuelTag(opts.p2Tag, "P02"),
+		p1: null,
+		p1Ghost: null,
+		p2: null
+	};
+}
+function legFromRun(run, tag) {
+	const r = run.result;
+	if (!r) throw new Error("Duel leg requires a finished game state");
+	return {
+		tag,
+		score: r.score,
+		rank: r.rank,
+		survived: r.survived,
+		perfectHold: r.perfectHold,
+		peakCombo: r.stats.peakCombo,
+		accuracy: r.accuracy
+	};
+}
+/** Record Player 1's finished run and pack their real 10 Hz flight trace as P2's ghost. */
+function finishP1(duel, run, tag) {
+	if (!run.result) return duel;
+	const p1Tag = cleanDuelTag(tag, duel.p1Tag);
+	const p1 = legFromRun(run, p1Tag);
+	const trace = scoreTrace(run.result.timeline);
+	const pose = decodePose(encodePose(run.pose));
+	const p1Ghost = {
+		tag: p1Tag,
+		trace,
+		...pose.length ? { pose } : {}
+	};
+	return {
+		...duel,
+		stage: "handoff",
+		p1Tag,
+		p1,
+		p1Ghost,
+		p2: null
+	};
+}
+/** Transition from P1 handoff into P2 live play on the exact same seed. */
+function startP2(duel) {
+	if (duel.stage !== "handoff" || !duel.p1) return duel;
+	return {
+		...duel,
+		stage: "p2_live"
+	};
+}
+/** Record Player 2's finished run and decide the duel. */
+function finishP2(duel, run, tag) {
+	if (!run.result || !duel.p1) return duel;
+	const p2Tag = cleanDuelTag(tag, duel.p2Tag);
+	const p2 = legFromRun(run, p2Tag);
+	return {
+		...duel,
+		stage: "decided",
+		p2Tag,
+		p2
+	};
+}
+/** Final winner and margin once both players have finished. */
+function duelVerdict(duel) {
+	if (!duel.p1 || !duel.p2) return null;
+	const diff = duel.p2.score - duel.p1.score;
+	const margin = Math.abs(diff);
+	if (diff > 0) return {
+		winner: "p2",
+		margin,
+		headline: `${duel.p2Tag} TAKES THE DUEL`,
+		detail: `+${formatPoints(margin)} OVER ${duel.p1Tag} · SAME SEED`
+	};
+	if (diff < 0) return {
+		winner: "p1",
+		margin,
+		headline: `${duel.p1Tag} HOLDS THE CROWN`,
+		detail: `+${formatPoints(margin)} OVER ${duel.p2Tag} · SAME SEED`
+	};
+	return {
+		winner: "tie",
+		margin: 0,
+		headline: "DEAD HEAT · EXACT TIE",
+		detail: `${formatPoints(duel.p1.score)} EACH · SAME SEED`
+	};
+}
+function toDuelBroadcast(duel) {
+	if (!duel) return null;
+	const verdict = duel.stage === "decided" ? duelVerdict(duel) : null;
+	return {
+		stage: duel.stage,
+		p1Tag: duel.p1Tag,
+		p1Score: duel.p1?.score ?? null,
+		p1Rank: duel.p1?.rank ?? null,
+		p2Tag: duel.p2Tag,
+		p2Score: duel.p2?.score ?? null,
+		p2Rank: duel.p2?.rank ?? null,
+		winner: verdict?.winner ?? null,
+		margin: verdict?.margin ?? 0
+	};
 }
 // src/game/cup.ts
 /** The four-fan booth bracket. Time is supplied by the caller at the broadcast boundary. */
@@ -2168,12 +2353,157 @@ function encodeQr(text, ecc = "M", forceMask) {
 		modules: best.modules
 	};
 }
+// src/game/renderer.ts
+const PALETTE = {
+	carbon: "#0A0D12",
+	floor: "#10151E",
+	chalk: "#F2F4F8",
+	blue: "#00AEEF",
+	crimson: "#FF3B4E",
+	amber: "#F5A623",
+	mint: "#18D49E",
+	wall: "#182030"
+};
+/** The Okabe-Ito colorblind-safe hues (Color Universal Design). */
+const OKABE_ITO = {
+	orange: "#E69F00",
+	skyBlue: "#56B4E9",
+	bluishGreen: "#009E73",
+	yellow: "#F0E442",
+	blue: "#0072B2",
+	vermillion: "#D55E00",
+	reddishPurple: "#CC79A7"
+};
+({ ...PALETTE }), OKABE_ITO.skyBlue, OKABE_ITO.skyBlue, OKABE_ITO.vermillion, OKABE_ITO.yellow;
+// src/game/matchCard.ts
+/**
+* Broadcast Match Result Card: the 1200×675 (16:9) tournament card exported
+* from the Match Report. Three layers, so the first two are testable without a
+* canvas: `buildMatchCard` (data), `layoutMatchCard` (geometry and fitted text
+* boxes) and `paintMatchCard` (2D context drawing).
+*/
+const formatScore = (n) => Math.max(0, Math.round(n)).toString().padStart(6, "0");
+const headlineFor = (r) => r.survived ? r.perfectHold ? "ZERO-BREACH PERFECT HOLD" : "RELAYS HELD // CLUTCH SURVIVED" : "RELAY NETWORK OVERRUN";
+function matchSpark(timeline, duration = 60) {
+	const X = (t) => Math.max(0, Math.min(1, t / duration));
+	const top = Math.max(1, ...timeline.map((s) => s.score));
+	const peakThreat = Math.max(0, ...timeline.map((s) => s.threat));
+	const parries = [];
+	const breaches = [];
+	for (let i = 1; i < timeline.length; i++) {
+		const mid = (X(timeline[i - 1].t) + X(timeline[i].t)) / 2;
+		if (timeline[i].events.includes("breach")) breaches.push(mid);
+		if (timeline[i].events.some((e) => e !== "breach")) parries.push(mid);
+	}
+	return {
+		score: timeline.map((s) => ({
+			x: X(s.t),
+			y: s.score / top
+		})),
+		threat: timeline.slice(1).map((s, i) => ({
+			x0: X(timeline[i].t),
+			x1: X(s.t),
+			y: peakThreat ? s.threat / peakThreat : 0
+		})),
+		parries,
+		breaches,
+		peakThreat
+	};
+}
+function buildMatchCard(r, o) {
+	const st = r.stats;
+	const { duel, cup, ...options } = o;
+	const verdict = duel?.stage === "decided" ? duelVerdict(duel) : null;
+	let duelStamp = null;
+	if (duel && verdict) {
+		const { winner, margin } = verdict;
+		const sides = winner === "p2" ? [`P2 ${duel.p2Tag}`, `P1 ${duel.p1Tag}`] : [`P1 ${duel.p1Tag}`, `P2 ${duel.p2Tag}`];
+		let stamp;
+		if (cup?.championTag) stamp = winner === "tie" ? `GDC MINI-CUP CHAMPION · ${cup.championTag} · TIEBREAK P1 · SAME SEED` : `GDC MINI-CUP CHAMPION · ${cup.championTag} · +${formatPoints(margin)} FINAL · SAME SEED`;
+		else if (cup) stamp = winner === "tie" ? `GDC MINI-CUP ${cup.matchLabel} · ${duel.p1Tag} ADVANCES (TIE) · SAME SEED` : `GDC MINI-CUP ${cup.matchLabel} WINNER · ${sides[0]} · +${formatPoints(margin)} OVER ${sides[1]} · SAME SEED`;
+		else stamp = winner === "tie" ? `2P BOOTH DUEL TIE · ${sides.join(" / ")} · ${verdict.detail}` : `2P BOOTH DUEL WINNER · ${sides[0]} · +${formatPoints(margin)} OVER ${sides[1]} · SAME SEED`;
+		duelStamp = {
+			winner,
+			margin,
+			stamp
+		};
+	}
+	return {
+		...options,
+		tag: o.tag || "---",
+		duel: duelStamp,
+		seed: r.seedLabel,
+		mode: MODE_NAMES[r.mode],
+		score: formatScore(r.score),
+		points: formatPoints(r.score),
+		rank: r.rank,
+		headline: headlineFor(r),
+		peakAct: actAt(r.timeSurvived + 1e-6),
+		relaysHeld: r.relaysHeld,
+		precision: {
+			value: `${Math.round(r.accuracy * 100)}%`,
+			detail: `${st.hits} OF ${st.shots} RAILSHOTS LANDED`
+		},
+		parry: {
+			value: String(st.locksBroken + st.breachersCracked + st.jammersCancelled),
+			detail: `${st.locksBroken} SMOKE · ${st.breachersCracked} CRACK · ${st.jammersCancelled} JAM CUT`
+		},
+		chain: {
+			value: `×${st.peakCombo}`,
+			detail: `×${comboMultiplier(st.peakCombo)} MULTIPLIER · ${st.multiKills} MULTI-KILLS`
+		},
+		footline: `RELAYS HELD ${r.relaysHeld}/3  ·  HOSTILES DOWN ${st.kills}  ·  TIME ${r.timeSurvived.toFixed(1)}s`,
+		spark: matchSpark(r.timeline)
+	};
+}
+// src/game/boothSync.ts
+/**
+* Live overtake detector for the Overhead Crowd Wall: fires once a live player surpasses
+* either the #1 booth leader (solo) or Player 1's posted score (2P Duel P2 run).
+*/
+function crownStatus(s) {
+	if (s.screen !== "playing") return null;
+	if (s.duel?.stage === "p2_live" && s.duel.p1Score !== null && s.duel.p1Score > 0) {
+		if (s.score > s.duel.p1Score) {
+			const margin = s.score - s.duel.p1Score;
+			return {
+				broken: true,
+				margin,
+				holder: s.duel.p1Tag,
+				label: `LEAD TAKEN · +${formatPoints(margin)} OVER ${s.duel.p1Tag}`
+			};
+		}
+		return null;
+	}
+	const top = s.ladder[0];
+	if (top && top.score > 0 && s.score > top.score) {
+		const margin = s.score - top.score;
+		return {
+			broken: true,
+			margin,
+			holder: top.tag,
+			label: `NEW BOOTH RECORD · +${formatPoints(margin)} OVER ${top.tag}`
+		};
+	}
+	return null;
+}
+// src/game/telemetry.ts
+/** Totals per event kind across the trace (for legends and the card). */
+function eventTotals(samples) {
+	const out = {
+		lockBreak: 0,
+		shieldCrack: 0,
+		jamCut: 0,
+		breach: 0
+	};
+	for (const s of samples) for (const e of s.events) out[e] += 1;
+	return out;
+}
 // src/mcp/server.ts
 /**
 * Zero-dependency JSON-RPC 2.0 stdio MCP Server for SKYLINE 9 // RELAY OVERRIDE.
-* Lets JetBrains Junie / Rider / WebStorm simulate deterministic 60s seeds,
-* verify ISO 18004 Reed-Solomon challenge QR codes, and build 4-fan Mini-Cup
-* brackets without modifying a single byte of src/game/engine.ts.
+* Junie can rehearse the booth, duels and cups and audit real match telemetry
+* in WebStorm / Rider without a browser or a running kiosk.
 */
 const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 /**
@@ -2213,10 +2543,106 @@ function simulateCup(tags, seed) {
 	}
 	return cup;
 }
+const DEFAULT_SEED = "C9-GDC27";
+const P1 = "C9A";
+const P2 = "C9B";
+function challengeConfig(raw) {
+	const { seed, code } = challengeSeed(typeof raw === "string" ? raw : null) ?? challengeSeed(DEFAULT_SEED);
+	return {
+		mode: "challenge",
+		seed,
+		seedLabel: code
+	};
+}
+function simulateDuel(args) {
+	const challenge = challengeConfig(args.seed);
+	const config = makeConfig(challenge);
+	const duel = createDuel({
+		...challenge,
+		p1Tag: cleanDuelTag(args.p1Tag, P1),
+		p2Tag: cleanDuelTag(args.p2Tag, P2)
+	});
+	const live = startP2(finishP1(duel, simulate(config, fanPilot(duel.p1Tag))));
+	if (!live.p1Ghost || !live.p1) throw new Error("Missing P1 ghost at handoff.");
+	const broadcast = toDuelBroadcast(live);
+	const pilot = fanPilot(live.p2Tag);
+	let crownBannerTriggered = false;
+	const run = simulate(config, (s) => {
+		crownBannerTriggered ||= !!crownStatus({
+			screen: "playing",
+			duel: broadcast,
+			score: s.score,
+			ladder: []
+		});
+		return pilot(s);
+	});
+	if (!run.result) throw new Error("Missing P2 result.");
+	const decided = finishP2(live, run);
+	const verdict = buildMatchCard(run.result, {
+		duel: decided,
+		tag: decided.p2Tag,
+		replay: challenge.seedLabel,
+		event: DEFAULT_EVENT_LABEL,
+		date: "",
+		link: ""
+	}).duel;
+	if (!verdict) throw new Error("Missing duel verdict.");
+	const { trace } = live.p1Ghost;
+	const firstLead = scoreTrace(run.result.timeline).findIndex((score, t) => splitDelta(trace, t, score).status === "ahead");
+	return {
+		seed: challenge.seedLabel,
+		numericSeed: challenge.seed,
+		p1Tag: live.p1Tag,
+		p2Tag: live.p2Tag,
+		p1Score: live.p1.score,
+		p2Score: run.result.score,
+		winnerTag: verdict.winner === "tie" ? null : verdict.winner === "p1" ? live.p1Tag : live.p2Tag,
+		margin: verdict.margin,
+		overtakeTimeSec: firstLead < 0 ? null : firstLead,
+		crownBannerTriggered,
+		souvenirVerdict: verdict.stamp
+	};
+}
+/** Audit seconds ending in each act. The t=0 baseline carries no elapsed time. */
+function auditTelemetry(result) {
+	const { timeline, stats } = result;
+	const acts = [
+		[0, 20],
+		[20, 45],
+		[45, 60]
+	].map(([startSec, endSec], i) => {
+		const samples = timeline.filter((s) => s.t > startSec && s.t <= endSec);
+		return {
+			act: i + 1,
+			startSec,
+			endSec,
+			sampleCount: samples.length,
+			minRelay: samples.length ? Math.min(...samples.map((s) => s.minRelay)) : null,
+			meanRelay: samples.length ? Number((samples.reduce((sum, s) => sum + s.avgRelay, 0) / samples.length).toFixed(2)) : null
+		};
+	});
+	const { lockBreak, shieldCrack, jamCut, breach } = eventTotals(timeline);
+	const complete = timeline.length === 61 && timeline.every((s, t) => s.t === t);
+	const consistent = lockBreak === stats.locksBroken && shieldCrack === stats.breachersCracked && jamCut === stats.jammersCancelled && breach === stats.breaches;
+	return {
+		seed: result.seedLabel,
+		score: result.score,
+		acts,
+		peakCombo: stats.peakCombo,
+		overdriveCount: stats.coresGrabbed,
+		parries: lockBreak + shieldCrack + jamCut,
+		lockBreaks: lockBreak,
+		flashCracks: shieldCrack,
+		jamCuts: jamCut,
+		breaches: breach,
+		highlights: result.highlights,
+		balanceVerdict: complete && consistent && result.survived && breach === 0 ? "TOURNAMENT_READY" : "REVIEW_REQUIRED"
+	};
+}
 const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_INFO = {
 	name: "skyline9-mcp",
-	version: "3.10.0"
+	version: "3.11.0"
 };
 const TOOLS = [
 	{
@@ -2289,6 +2715,40 @@ const TOOLS = [
 					default: "GDC 2027"
 				}
 			},
+			additionalProperties: false
+		}
+	},
+	{
+		name: "skyline9_duel_simulate",
+		description: "Race two tag-seeded pilots on one challenge. Report the first 1 Hz ghost lead, live crown against the posted total, and exact souvenir verdict.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				seed: {
+					type: "string",
+					default: DEFAULT_SEED
+				},
+				p1Tag: {
+					type: "string",
+					default: P1
+				},
+				p2Tag: {
+					type: "string",
+					default: P2
+				}
+			},
+			additionalProperties: false
+		}
+	},
+	{
+		name: "skyline9_telemetry_audit",
+		description: "Audit a 60-second autopilot run for relay integrity by act, peak combo, Overdrive pickups, counters, breaches, clutch times and booth balance.",
+		inputSchema: {
+			type: "object",
+			properties: { seed: {
+				type: "string",
+				default: DEFAULT_SEED
+			} },
 			additionalProperties: false
 		}
 	}
@@ -2386,6 +2846,16 @@ function executeTool(name, args = {}) {
 			cupMatches: cupMatchCount
 		};
 	}
+	if (name === "skyline9_duel_simulate") return simulateDuel(args);
+	if (name === "skyline9_telemetry_audit") {
+		const config = makeConfig(challengeConfig(args.seed));
+		const { result } = simulate(config, botInput);
+		if (!result) throw new Error("Simulation did not produce a MatchResult.");
+		return {
+			numericSeed: config.seed,
+			...auditTelemetry(result)
+		};
+	}
 	throw new Error(`Unknown MCP tool: ${name}`);
 }
 function handleMcpRequest(raw) {
@@ -2475,4 +2945,4 @@ function startStdioServer() {
 	});
 }
 if (typeof process !== "undefined" && process.argv[1]?.endsWith("skyline9-mcp.mjs")) startStdioServer();
-export { PROTOCOL_VERSION, SERVER_INFO, TOOLS, executeTool, fanPilot, handleMcpRequest, simulateCup, startStdioServer };
+export { PROTOCOL_VERSION, SERVER_INFO, TOOLS, auditTelemetry, executeTool, fanPilot, handleMcpRequest, simulateCup, startStdioServer };

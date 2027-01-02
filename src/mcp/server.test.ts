@@ -1,42 +1,145 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { handleMcpRequest, simulateCup, TOOLS } from './server';
+import { challengeSeed } from '../game/challenge';
+import { botInput, makeConfig, simulate } from '../game/engine';
+import { scoreTrace } from '../game/ghost';
+import type { GameEvent } from '../game/types';
+import { auditTelemetry, executeTool, fanPilot, handleMcpRequest, simulateCup, TOOLS } from './server';
+
+const names = [
+  'skyline9_simulate_seed',
+  'skyline9_verify_qr',
+  'skyline9_cup_bracket',
+  'skyline9_booth_readiness',
+  'skyline9_duel_simulate',
+  'skyline9_telemetry_audit',
+];
 
 describe('SKYLINE 9 JetBrains Junie MCP Server', () => {
-  it('initializes and exposes all 4 booth-engineering tools', () => {
-    const init = handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'initialize' }) as { result: { serverInfo: { name: string } } };
-    expect(init.result.serverInfo.name).toBe('skyline9-mcp');
-    const list = handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) as { result: { tools: typeof TOOLS } };
-    expect(list.result.tools.map((t) => t.name)).toEqual([
-      'skyline9_simulate_seed',
-      'skyline9_verify_qr',
-      'skyline9_cup_bracket',
-      'skyline9_booth_readiness',
-    ]);
+  it('initializes v3.11.0 and advertises all six tools and their defaults', () => {
+    expect(handleMcpRequest({ id: 1, method: 'initialize' })).toMatchObject({
+      id: 1, result: { serverInfo: { name: 'skyline9-mcp', version: '3.11.0' }, capabilities: { tools: {} } },
+    });
+    const list = handleMcpRequest({ id: 2, method: 'tools/list' }) as { result: { tools: typeof TOOLS } };
+    expect(list.result.tools.map((t) => t.name)).toEqual(names);
+    for (const tool of list.result.tools) {
+      expect(tool.inputSchema).toMatchObject({
+        type: 'object', additionalProperties: false, properties: { seed: { type: 'string', default: 'C9-GDC27' } },
+      });
+    }
+    expect(list.result.tools[4].inputSchema.properties).toMatchObject({
+      p1Tag: { type: 'string', default: 'C9A' }, p2Tag: { type: 'string', default: 'C9B' },
+    });
   });
 
-  it('deterministically simulates seeds, verifies QR codes, and builds 4-fan cups', () => {
-    const sim1 = handleMcpRequest({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'skyline9_simulate_seed', arguments: { seed: 'C9-GDC27' } } }) as { result: { content: { text: string }[]; isError: boolean } };
-    const sim2 = handleMcpRequest({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'skyline9_simulate_seed', arguments: { seed: 'C9-GDC27' } } }) as { result: { content: { text: string }[]; isError: boolean } };
-    expect(sim1.result.isError).toBe(false);
-    expect(sim1.result.content[0].text).toBe(sim2.result.content[0].text);
-    const data = JSON.parse(sim1.result.content[0].text);
-    expect(data.score).toBeGreaterThan(0);
+  it('replays the same benchmark and highlights through tools/call', () => {
+    const a = call(3, 'skyline9_simulate_seed', {});
+    expect(a.isError).toBe(false);
+    expect(call(4, 'skyline9_simulate_seed', { seed: ' c9-gdc27! ' })).toEqual(a);
+    expect(JSON.parse(a.text)).toMatchObject({ score: 45813, rank: 'S+', timeSurvived: 60, peakCombo: 83 });
+  }, 20_000);
 
-    const qr = handleMcpRequest({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'skyline9_verify_qr', arguments: { seed: 'C9-GDC27', event: 'GDC 2027' } } }) as { result: { content: { text: string }[]; isError: boolean } };
-    expect(JSON.parse(qr.result.content[0].text).valid).toBe(true);
+  it('preflights the benchmark, QR and bracket together', () => {
+    expect(executeTool('skyline9_booth_readiness')).toMatchObject({
+      ready: true, determinismVerified: true, benchmarkScore: 45813, benchmarkRank: 'S+',
+      qrValid: true, qrVersion: 5, cupMatches: 3,
+    });
+  }, 20_000);
+});
 
-    const cup = handleMcpRequest({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'skyline9_cup_bracket', arguments: { seed: 'C9-GDC27', tags: ['ACE', 'FOX', 'KAI', 'ZOE'] } } }) as { result: { content: { text: string }[]; isError: boolean } };
-    const bracket = JSON.parse(cup.result.content[0].text);
-    const final = bracket.matches.final;
-    expect(bracket.championTag).toBe(final.p1Score >= final.p2Score ? final.p1Tag : final.p2Tag);
+describe('MCP pass-and-play duel', () => {
+  it('matches both real pilots, first strict lead and the exact P2 card stamp', () => {
+    const { seed, code } = challengeSeed('C9-GDC27')!;
+    const config = makeConfig({ mode: 'challenge', seed, seedLabel: code });
+    const trace = (tag: string) => scoreTrace(simulate(config, fanPilot(tag)).result!.timeline);
+    const p1 = trace('C9A');
+    const p2 = trace('C9B');
+    expect(p2.findIndex((score, t) => score > p1[t])).toBe(35);
+    expect(executeTool('skyline9_duel_simulate')).toEqual({
+      seed: code, numericSeed: seed, p1Tag: 'C9A', p2Tag: 'C9B',
+      p1Score: p1[60], p2Score: p2[60], winnerTag: 'C9B', margin: 5685,
+      overtakeTimeSec: 35, crownBannerTriggered: true,
+      souvenirVerdict: '2P BOOTH DUEL WINNER · P2 C9B · +5,685 OVER P1 C9A · SAME SEED',
+    });
+  }, 20_000);
 
-    const ready = handleMcpRequest({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'skyline9_booth_readiness', arguments: { seed: 'C9-GDC27', event: 'GDC 2027' } } }) as { result: { content: { text: string }[]; isError: boolean } };
-    expect(ready.result.isError).toBe(false);
-    const readyData = JSON.parse(ready.result.content[0].text);
-    expect(readyData.ready).toBe(true);
-    expect(readyData.determinismVerified).toBe(true);
-    expect(readyData.qrValid).toBe(true);
+  it('allows a temporary ghost lead while P1 keeps the crown', () => {
+    expect(executeTool('skyline9_duel_simulate', { seed: ' c9-gdc27! ', p1Tag: 'c9!b', p2Tag: 'c9a' })).toMatchObject({
+      seed: 'C9-GDC27', p1Score: 38681, p2Score: 32996, winnerTag: 'C9B', margin: 5685,
+      overtakeTimeSec: 5, crownBannerTriggered: false,
+      souvenirVerdict: '2P BOOTH DUEL WINNER · P1 C9B · +5,685 OVER P2 C9A · SAME SEED',
+    });
+  }, 20_000);
+
+  it('does not award a live banner for a win on finish bonuses', () => {
+    expect(executeTool('skyline9_duel_simulate', { p1Tag: 'C9B', p2Tag: 'KAI' })).toMatchObject({
+      p1Score: 38681, p2Score: 41579, winnerTag: 'KAI', crownBannerTriggered: false,
+    });
+  }, 20_000);
+
+  it('keeps a dead heat distinct from the cup P1 tiebreak', () => {
+    expect(executeTool('skyline9_duel_simulate', { p1Tag: '!ace', p2Tag: 'ACE' })).toMatchObject({
+      winnerTag: null, margin: 0, overtakeTimeSec: null, crownBannerTriggered: false,
+      souvenirVerdict: '2P BOOTH DUEL TIE · P1 ACE / P2 ACE · 22,339 EACH · SAME SEED',
+    });
+  }, 20_000);
+
+  it('preserves raw replay seeds and falls back for unusable tags', () => {
+    expect(executeTool('skyline9_duel_simulate', { seed: 'run-00c0ffee!', p1Tag: 'x', p2Tag: null })).toMatchObject({
+      seed: 'RUN-00C0FFEE', numericSeed: 0xc0ffee, p1Tag: 'C9A', p2Tag: 'C9B', p1Score: 31824, p2Score: 40936,
+    });
+  }, 20_000);
+});
+
+describe('MCP telemetry audit', () => {
+  it('counts all 60 elapsed seconds once and preserves fixed-tick clutch times', () => {
+    expect(executeTool('skyline9_telemetry_audit')).toMatchObject({
+      seed: 'C9-GDC27', score: 45813,
+      acts: [
+        { act: 1, startSec: 0, endSec: 20, sampleCount: 20, minRelay: 100, meanRelay: 100 },
+        { act: 2, startSec: 20, endSec: 45, sampleCount: 25, minRelay: 65.3, meanRelay: 90.49 },
+        { act: 3, startSec: 45, endSec: 60, sampleCount: 15, minRelay: 37.3, meanRelay: 61.53 },
+      ],
+      peakCombo: 83, overdriveCount: 3, parries: 6, lockBreaks: 2, flashCracks: 3, jamCuts: 1, breaches: 0,
+      highlights: [{ kind: 'overdrive', t: 53 }, { kind: 'lockBreak', t: 24.9 }, { kind: 'zeroBreach', t: 60 }],
+      balanceVerdict: 'TOURNAMENT_READY',
+    });
   });
+
+  it('flags an actual breach and retains subsecond highlights', () => {
+    expect(executeTool('skyline9_telemetry_audit', { seed: ' test 29!' })).toMatchObject({
+      seed: 'TEST29', breaches: 1, balanceVerdict: 'REVIEW_REQUIRED',
+      highlights: [{ kind: 'overdrive', t: 20.083333333 }, { kind: 'shieldCrack', t: 23.65 }],
+    });
+  });
+
+  it('flags incomplete traces and inconsistent event totals without inventing relay samples', () => {
+    const result = simulate(makeConfig({ seed: 0xc0ffee }), botInput).result!;
+    expect(auditTelemetry(result).balanceVerdict).toBe('TOURNAMENT_READY');
+    const partial = auditTelemetry({ ...result, timeline: result.timeline.slice(0, 21) });
+    expect(partial.balanceVerdict).toBe('REVIEW_REQUIRED');
+    expect(partial.acts[1]).toMatchObject({ sampleCount: 0, minRelay: null, meanRelay: null });
+    expect(auditTelemetry({ ...result, stats: { ...result.stats, locksBroken: 99 } }).balanceVerdict).toBe('REVIEW_REQUIRED');
+  });
+
+  it('replays identical score, events, telemetry and flight on the sanitized challenge', () => {
+    const replay = () => {
+      const events: GameEvent[] = [];
+      const state = simulate(makeConfig({ mode: 'challenge', seed: 0xc0ffee, seedLabel: 'RUN-00C0FFEE' }), (s) => {
+        events.push(...s.events);
+        return botInput(s);
+      });
+      events.push(...state.events);
+      return { result: state.result!, events, pose: state.pose };
+    };
+    const a = replay();
+    expect(replay()).toEqual(a);
+    expect(a.pose).toHaveLength(601);
+    expect(executeTool('skyline9_telemetry_audit', { seed: ' run-00c0ffee ' })).toEqual({
+      numericSeed: 0xc0ffee, ...auditTelemetry(a.result),
+    });
+  }, 20_000);
 });
 
 const call = (id: number, name: string, args: Record<string, unknown>) => {
@@ -94,5 +197,50 @@ describe('MCP server edge cases', () => {
     const legs = (c: typeof a) => [c.matches.sf1.p1Score, c.matches.sf1.p2Score, c.matches.sf2.p1Score, c.matches.sf2.p2Score];
     expect(new Set(legs(a)).size).toBeGreaterThan(1);
     expect(legs(simulateCup(tags, 'RUN-00C0FFEE'))).not.toEqual(legs(a));
+  }, 20_000);
+});
+
+describe('bundled Junie stdio server', () => {
+  const script = 'scripts/skyline9-mcp.mjs';
+
+  it('uses the project-root Node entry point from both IDE launchers and only built-in imports', () => {
+    const xml = readFileSync('.idea/runConfigurations/SKYLINE9_MCP_Server.xml', 'utf8');
+    expect(xml).toContain('type="NodeJSConfigurationType"');
+    expect(xml).toContain('working-dir="$PROJECT_DIR$"');
+    expect(xml).toContain(`path-to-js-file="${script}"`);
+    const junie = JSON.parse(readFileSync('.junie/mcp/mcp.json', 'utf8'));
+    expect(junie.mcpServers.skyline9).toMatchObject({ command: 'node', args: [script] });
+    const bundle = readFileSync(script, 'utf8');
+    expect(bundle).toMatch(/^#!\/usr\/bin\/env node/);
+    const imports = [...bundle.matchAll(/(?:\bfrom\s+|\bimport\s*\(?\s*|\brequire\(\s*)["']([^"']+)["']/g)];
+    expect(imports.map((m) => m[1])).toEqual(['node:readline']);
+  });
+
+  it('answers initialize, list and all six calls exactly like the TypeScript source in one live process', () => {
+    const requests = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize' },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      ...names.map((name, i) => ({
+        jsonrpc: '2.0', id: 3 + i, method: 'tools/call', params: { name, arguments: { seed: ' c9-gdc27! ' } },
+      })),
+      { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'missing' } },
+      { jsonrpc: '2.0', id: 10, method: 'ping' },
+    ];
+    const child = spawnSync(process.execPath, [script], {
+      input: requests.map((req) => JSON.stringify(req)).join('\r\n') + '\r\n', encoding: 'utf8', timeout: 20_000,
+    });
+    expect(child.error).toBeUndefined();
+    expect(child.stderr).toBe('');
+    expect(child.status).toBe(0);
+    const replies = child.stdout.trim().split('\n').map((line) => JSON.parse(line));
+    expect(replies).toEqual(requests.map(handleMcpRequest).filter(Boolean));
+    expect(replies[1].result.tools).toHaveLength(6);
+    for (const reply of replies.slice(2, 8)) {
+      expect(reply.result.isError).toBe(false);
+      expect(JSON.parse(reply.result.content[0].text).seed).toBe('C9-GDC27');
+    }
+    expect(replies[8].result.isError).toBe(true);
+    expect(replies[9]).toEqual({ jsonrpc: '2.0', id: 10, result: {} });
   }, 20_000);
 });

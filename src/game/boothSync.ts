@@ -778,7 +778,7 @@ export interface CrownStatus {
  * Live overtake detector for the Overhead Crowd Wall: fires once a live player surpasses
  * either the #1 booth leader (solo) or Player 1's posted score (2P Duel P2 run).
  */
-export function crownStatus(s: BoothSnapshot): CrownStatus | null {
+export function crownStatus(s: Pick<BoothSnapshot, 'screen' | 'duel' | 'score' | 'ladder'>): CrownStatus | null {
   if (s.screen !== 'playing') return null;
   if (s.duel?.stage === 'p2_live' && s.duel.p1Score !== null && s.duel.p1Score > 0) {
     if (s.score > s.duel.p1Score) {

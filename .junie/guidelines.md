@@ -8,11 +8,30 @@ SKYLINE 9 // RELAY OVERRIDE is a 60-second booth arcade game (TypeScript, React 
 | --- | --- | --- |
 | Dev server (http://localhost:5173) | `npm run dev` | **Dev Server** |
 | Type check | `npm run typecheck` | — |
-| Unit tests | `npm test` | **Run Tests** |
+| Unit and stdio tests | `npm test` | **Run Tests** |
+| Rebuild the MCP bundle | `npm run build:mcp` | — |
+| Launch the stdio server | `node scripts/skyline9-mcp.mjs` | **SKYLINE 9 MCP Server (Junie)** |
 | Production bundle (`dist/`) | `npm run build` | — |
 | GitHub Pages bundle (`docs/`) | `npm run build:pages` | **Build Pages** |
 
 A change is done when `npm run typecheck && npm test && npm run build && npm run build:pages` passes with zero errors.
+
+## Wave 32 · v3.11.0 · Junie in WebStorm or Rider
+
+Use `.junie/mcp/mcp.json` from the project root. The shared Node configuration targets the same standalone server. Edit `src/mcp/server.ts` and rebuild with `npm run build:mcp` before testing. The generated file may import only Node built-ins. Keep stdout for newline-delimited JSON-RPC.
+
+All six tools default to `C9-GDC27`.
+
+| Tool | Use it to verify |
+| --- | --- |
+| `skyline9_simulate_seed` | Autopilot score, rank, survival and clutch highlights. |
+| `skyline9_verify_qr` | Sanitized seed, event and phone URL, QR encoding and dimensions. |
+| `skyline9_cup_bracket` | Four tag-seeded pilots, SF1, SF2 and final. Cup ties advance P1. |
+| `skyline9_booth_readiness` | Two runs agree on score, rank and relays held, a QR encodes, and the bracket has three matches. |
+| `skyline9_duel_simulate` | C9A vs C9B by default. Check the first positive 1 Hz split separately from the live crown against P1’s posted total. Preserve the card stamp and null winner on ties. |
+| `skyline9_telemetry_audit` | Relay minima and means over seconds 1–20, 21–45 and 46–60, combo, core pickups, parries, breaches and highlight times. Readiness requires a complete, survived, breach-free run with matching event totals. |
+
+Wave 32 passed **306/306 Vitest tests across 6 files**, including **17** in `src/mcp/server.test.ts`. Keep the 20,000 ms timeout on multi-simulation tests. Compare score, events, telemetry and flight on identical inputs. Leave `src/game/engine.ts` untouched and verify `git diff HEAD -- src/game/engine.ts | wc -c` returns `0`.
 
 ## Hard rules
 
@@ -30,5 +49,5 @@ A change is done when `npm run typecheck && npm test && npm run build && npm run
 ## Code style
 
 - TypeScript strict; plain-data state; small pure helpers with JSDoc on exported functions.
-- Tests live in `src/game/engine.test.ts` (and `src/game/boothSync.test.ts` for the booth broadcast layer), grouped by `describe` per feature. Prefer the `quiet()` arena (no scheduled waves) so each test controls every hostile.
+- Group tests by feature beside the code under test. Keep MCP source and live subprocess checks together in `src/mcp/server.test.ts`. Prefer the `quiet()` arena (no scheduled waves) so each test controls every hostile.
 - Keep runtime dependencies to the current set (`react`, `react-dom`, `lucide-react`, `@fontsource/*`).

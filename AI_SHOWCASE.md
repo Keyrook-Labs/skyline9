@@ -1,6 +1,6 @@
 # One seed, two pilots, three screens
 
-**SKYLINE 9 // RELAY OVERRIDE v3.10.0 · Category 3 Event Mini Game · $1,000 Best AI-Powered Workflow Story**
+**SKYLINE 9 // RELAY OVERRIDE v3.11.0 · Wave 32 · Category 3 Event Mini Game · $1,000 Best AI-Powered Workflow Story**
 
 A second player should be able to walk up to the booth, take the first player's controls, face the same waves, and beat a flight they just watched. The crowd should see the lead change. Staff should be able to prepare the next seed with the venue Wi-Fi off. Each of those promises gave the coding agent something concrete to prove.
 
@@ -8,20 +8,42 @@ This case study is our entry for the **$1,000 Best AI-Powered Workflow Story** b
 
 ## JetBrains Tool Matrix & Verification Pipeline
 
-| JetBrains Tool | Committed Evidence in Repo | Role in SKYLINE 9 |
+| JetBrains Tool | Repository evidence | Role in SKYLINE 9 |
 | --- | --- | --- |
-| **WebStorm / IntelliJ IDEA** | [`.idea/runConfigurations/`](.idea/runConfigurations/) (`Dev_Server`, `Run_Tests`, `Build_Pages`, `SKYLINE9_MCP_Server`) + [`.idea/inspectionProfiles/Project_Default.xml`](.idea/inspectionProfiles/Project_Default.xml) | Strict `tsc --strict` verification, Vitest gutter runners, MCP server launcher, and offline GitHub Pages bundle checks. |
-| **Junie (AI Coding Agent) & MCP Server** | [`.junie/guidelines.md`](.junie/guidelines.md) + [`.junie/mcp/mcp.json`](.junie/mcp/mcp.json) + [`scripts/skyline9-mcp.mjs`](scripts/skyline9-mcp.mjs) | Enforced the `0`-byte diff invariant on `src/game/engine.ts`, fixed-step `1/60s` replay parity, QR Reed–Solomon round-trip proofs, and exposes **4 live booth-engineering MCP tools** (`skyline9_simulate_seed`, `skyline9_verify_qr`, `skyline9_cup_bracket`, `skyline9_booth_readiness`) to JetBrains Junie. |
+| **WebStorm / Rider / IntelliJ IDEA** | [`.idea/runConfigurations/`](.idea/runConfigurations/) (`Dev_Server`, `Run_Tests`, `Build_Pages`, `SKYLINE9_MCP_Server`) + [`.idea/inspectionProfiles/Project_Default.xml`](.idea/inspectionProfiles/Project_Default.xml) | Strict `tsc --strict` verification, Vitest gutter runners, MCP server launcher, and offline GitHub Pages bundle checks. |
+| **Junie (AI Coding Agent) & MCP Server** | [`.junie/guidelines.md`](.junie/guidelines.md) + [`.junie/mcp/mcp.json`](.junie/mcp/mcp.json) + [`scripts/skyline9-mcp.mjs`](scripts/skyline9-mcp.mjs) | Six local tools rehearse seed, QR, bracket, preflight, duel and telemetry checks. A Node subprocess verifies the same responses that Junie receives over stdio. |
 | **JetBrains Air** | [`docs_dev/JETBRAINS_AI_WORKFLOW.md`](docs_dev/JETBRAINS_AI_WORKFLOW.md) | Split kiosk/renderer presentation, Staff Ops 4-Fan Mini-Cup bracket, and Crowd Wall `BroadcastChannel` sync across parallel reviewable sessions. |
 
 ```mermaid
 flowchart LR
-  J["Junie (.junie/guidelines.md + 4-Tool MCP)"] --> A["JetBrains Air Parallel Streams"]
+  J["Junie guidelines + 6 MCP tools"] --> A["JetBrains Air Parallel Streams"]
   A --> K["Kiosk Canvas, Micro-Meters & Booth Suite Launcher (0B engine.ts diff)"]
   A --> B["3-Screen BroadcastChannel Sync & 4-Fan Mini-Cup Ops"]
-  K --> V["294/294 Vitest + Reed-Solomon QR Proof + 1280×800 Kiosk QA"]
+  K --> V["306/306 Vitest + Reed-Solomon QR Proof + 1280×800 Kiosk QA"]
   B --> V
 ```
+
+## Wave 32 · Can P2 win without a crown?
+
+Try this prompt in Junie with the [project MCP configuration](.junie/mcp/mcp.json) in WebStorm or Rider.
+
+> Run `skyline9_duel_simulate` on C9-GDC27 with the default tags, then reverse them. Run it again with C9B against KAI. When does P2 first lead the ghost? Who wins the card? Does the Crowd Wall show a crown?
+
+| P1 → P2 | First P2 lead against the ghost | Live crown | Souvenir winner |
+| --- | --- | --- | --- |
+| C9A → C9B | 35 s | Yes | C9B by 5,685 |
+| C9B → C9A | 5 s | No | C9B by 5,685 |
+| C9B → KAI | 5 s | No | KAI by 2,898 |
+
+The third run exposed a distinction a final-score comparison would miss. KAI beat the posted total only after finish bonuses. By then the wall was showing results. We reused the [wall’s live check](src/game/boothSync.ts) during P2’s run, compared the two [1 Hz traces](src/game/ghost.ts) for the first lead and read the verdict straight from the [souvenir card model](src/game/matchCard.ts). Each answer now has its own regression check.
+
+The other five tools let a reviewer follow the same seed through the booth.
+
+- `skyline9_simulate_seed` gives the unmodified autopilot benchmark of 45,813 points and rank S+. `skyline9_booth_readiness` checks that two runs agree on score, rank and relays held, then checks QR encoding and bracket creation.
+- `skyline9_verify_qr` returns the sanitized URL and encoded QR dimensions. `skyline9_cup_bracket` runs four tag-driven pilots through the two semifinals and final.
+- `skyline9_telemetry_audit` breaks the 60 elapsed seconds into 20, 25 and 15 samples. Act III’s weakest relay reached 37.3% while mean integrity was 61.53%. The pilot peaked at 83 combo, collected three Overdrive cores and made six parries (two lock breaks, three flash cracks, one jam cut). The fastest lock break landed at 24.9 s. A complete, survived trace with consistent event totals and no breaches earned `TOURNAMENT_READY`. Repeat with `TEST29` to see one breach and `REVIEW_REQUIRED`.
+
+**Reproduction.** Run `npm run build:mcp` and `npm test`. Wave 32 passed **306/306 tests across 6 files**, including [17 MCP tests](src/mcp/server.test.ts). The tests compare repeated scores, events, telemetry and flight, then send all six calls to the [standalone server](scripts/skyline9-mcp.mjs) and compare the replies with the [TypeScript implementation](src/mcp/server.ts). The engine diff measured **0 bytes** with `git diff HEAD -- src/game/engine.ts | wc -c`.
 
 ## The prompts we worked from
 
@@ -63,11 +85,11 @@ The first three are working briefs reconstructed from the repository's guideline
 
 ## Reproduce the JetBrains IDE workflow
 
-1. Open the repository root in WebStorm or IntelliJ IDEA Ultimate with JavaScript/npm support. Select the project Node interpreter and run `npm ci`. The shared npm run configurations resolve `$PROJECT_DIR$/package.json`. Use **Dev Server** for Vite, **Run Tests** for Vitest and **Build Pages** for the static `docs/` build. [Shared run configurations](.idea/runConfigurations/)
+1. Open the repository root in WebStorm, Rider or IntelliJ IDEA Ultimate with JavaScript/npm support. Select the project Node interpreter and run `npm ci`. The shared npm run configurations resolve `$PROJECT_DIR$/package.json`. Use **Dev Server** for Vite, **Run Tests** for Vitest and **Build Pages** for the static `docs/` build. [Shared run configurations](.idea/runConfigurations/)
 2. Give Junie [`.junie/guidelines.md`](.junie/guidelines.md) and attach [`AGENTS.md`](AGENTS.md) in Air or another agent session. These explain which invariants to hold and what to verify. Use the IDE diff and Vitest gutter actions to review one claim at a time. [Full setup and verification notes](docs_dev/JETBRAINS_AI_WORKFLOW.md)
-3. In JetBrains Air, enable the Air plugin if needed and use **Agent Sessions → New Session**. For parallel work, open separate sessions or temporary worktrees. Give the simulation stream `engine.ts`, `ghost.ts`, and a replay test. Give the presentation stream the Match Report, renderer, and PNG layout with seeded preview URLs. Give the booth stream `boothSync.ts` and the three-window test case. Keep the shared interfaces explicit, then review the diffs together and run the common test and build gates in the IDE. The v3.0 broadcast implementation used Kiro CLI with the same repository rules. The Air setup here is a reproducible way to run those streams in the IDE. [JetBrains Air setup](https://www.jetbrains.com/help/idea/agents-in-ide.html)
+3. In JetBrains Air, enable the Air plugin if needed and use **Agent Sessions → New Session**. For parallel work, open separate sessions or temporary worktrees. Give the simulation stream a replay test and read-only access to `engine.ts` and `ghost.ts`. Give the presentation stream the Match Report, renderer, and PNG layout with seeded preview URLs. Give the booth stream `boothSync.ts` and the three-window test case. Keep the shared interfaces explicit, then review the diffs together and run the common test and build gates in the IDE. The v3.0 broadcast implementation used Kiro CLI with the same repository rules. The Air setup here is a reproducible way to run those streams in the IDE. [JetBrains Air setup](https://www.jetbrains.com/help/idea/agents-in-ide.html)
 
-The review that mattered most was a real booth interaction. Use `?preview=duel&seed=C9-GDC27` on the local v3.2.0 build. Verify a highlight against the two telemetry lanes, then download the verdict card. The timestamp, winner, score gap, and QR should tell the same story as the game. [Judge fast path](JUDGE.md)
+The review that mattered most was a real booth interaction. Use `?preview=duel&seed=C9-GDC27` on the local Pages build. Verify a highlight against the two telemetry lanes, then download the verdict card. The timestamp, winner, score gap, and QR should tell the same story as the game. [Judge fast path](JUDGE.md)
 
 ## Wave 16–18 (v3.4.0–v3.6.0) · Visual 4-Fan Booth Bracket, Poster PNG Export & Zero-Diff Engine Lock
 
@@ -77,8 +99,8 @@ The v3.6 polish makes `?screen=ops&demo=cup` self-contained for judging. An empt
 
 ![SKYLINE 9 v3.6.0 Booth Ops Console showing the Cup Demo Top 5, simulated kiosk relay integrity, and completed Mini-Cup bracket with telemetry](docs_dev/screenshot-ops-bracket-v36.png)
 
-## v3.7.0–v3.10.0 · Booth Suite Launcher, Tactical Micro-Meters & 4-Tool Junie MCP Server
+## How the cabinet reached the IDE
 
-- The Devpost cabinet link gives judges 1-click access to **`2P GHOST DUEL`**, **`4-FAN CUP OPS ↗`**, and **`CROWD WALL ↗`** directly from Attract and the Match Report header while keeping the tactical minimap clear at `1280×800`.
-- **v3.8.0 Match Report Tactical Micro-Meters:** Added calibrated visual bars (`RELAYS HELD` 3-segment bar, `PEAK COMBO` overdrive meter, `ACCURACY` precision bar, `TIME` survival bar) verified in [boothSuite.test.ts](src/boothSuite.test.ts) and [screenshot-results.png](docs_dev/screenshot-results.png).
-- **v3.9.0–v3.10.0 4-Tool Zero-Dependency Junie MCP Server (`.junie/mcp/mcp.json` → `scripts/skyline9-mcp.mjs`):** Exposes `skyline9_simulate_seed`, `skyline9_verify_qr`, `skyline9_cup_bracket`, and **`skyline9_booth_readiness`** (proving 2x bit-exact `45,813` / `S+` replay parity + ISO 18004 QR version 5 + 3-match cup seeding). `tsc --strict` immediately caught both a nullable `MatchResult` check and `Record<'final' | 'sf1' | 'sf2', CupMatch>` key count before bundling, and follow-up audits upgraded `skyline9_cup_bracket` to real 60s fixed-step engine simulation, wired `skyline9_verify_qr` through the live booth URL sanitizer, added abandoned Mini-Cup match recovery (`abortCupMatch`), and resolved undefined `--amber-rgb`/`--mint-rgb` palette tokens across standard & Okabe-Ito A11Y themes (`294/294` Vitest PASS, **`0` bytes diff** on `src/game/engine.ts`).
+The Booth Suite on Attract opens **2P GHOST DUEL**, **4-FAN CUP OPS ↗** or **CROWD WALL ↗** in one click. The compact report header leaves room for the calibrated relay, combo, accuracy and survival meters. [Layout and meter tests](src/boothSuite.test.ts) · [Report screenshot](docs_dev/screenshot-results.png)
+
+The first MCP release added deterministic seed, QR, cup and readiness checks. Review connected the QR tool to the booth’s phone URL sanitizer and replaced example bracket scores with real engine runs. Wave 32 builds on that work by using the same tag-driven pilots for head-to-head races. [All six tools and inputs](README.md#junie-mcp-server)

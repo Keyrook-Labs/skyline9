@@ -1,7 +1,7 @@
 {
   "name": "skyline9-relay-override",
   "private": true,
-  "version": "3.10.0",
+  "version": "3.11.0",
   "description": "SKYLINE 9 // RELAY OVERRIDE: a 60-second tactical reflex arcade mini-game for a Cloud9 fan booth.",
   "license": "MIT",
   "type": "module",
@@ -9,6 +9,7 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
+    "build:mcp": "rolldown src/mcp/server.ts --platform node --format esm --banner '#!/usr/bin/env node' --file scripts/skyline9-mcp.mjs",
     "build": "npm run typecheck && vite build --outDir=dist --emptyOutDir",
     "build:pages": "vite build --base=./ --outDir=docs --emptyOutDir && node -e \"require('fs').writeFileSync('docs/.nojekyll','')\"",
     "preview": "vite preview"
