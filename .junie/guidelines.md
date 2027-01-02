@@ -16,11 +16,11 @@ SKYLINE 9 // RELAY OVERRIDE is a 60-second booth arcade game (TypeScript, React 
 
 A change is done when `npm run typecheck && npm test && npm run build && npm run build:pages` passes with zero errors.
 
-## Wave 32 · v3.11.0 · Junie in WebStorm or Rider
+## Wave 36 · v3.12.0 · Junie in WebStorm or Rider
 
 Use `.junie/mcp/mcp.json` from the project root. The shared Node configuration targets the same standalone server. Edit `src/mcp/server.ts` and rebuild with `npm run build:mcp` before testing. The generated file may import only Node built-ins. Keep stdout for newline-delimited JSON-RPC.
 
-All six tools default to `C9-GDC27`.
+All eight tools default to `C9-GDC27`.
 
 | Tool | Use it to verify |
 | --- | --- |

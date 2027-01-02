@@ -661,6 +661,12 @@ export default function App() {
 
   const [screen, setScreenState] = useState<Screen>('attract');
   const screenRef = useRef<Screen>('attract');
+  const [pausedReason, setPausedReasonState] = useState<'focus' | 'manual' | null>(null);
+  const pausedRef = useRef<'focus' | 'manual' | null>(null);
+  const setPaused = useCallback((reason: 'focus' | 'manual' | null) => {
+    pausedRef.current = reason;
+    setPausedReasonState(reason);
+  }, []);
   const [duel, setDuelState] = useState<DuelState | null>(null);
   const duelRef = useRef<DuelState | null>(null);
   const [savedCup] = useState(() => loadBoothCup(store));
@@ -813,8 +819,9 @@ export default function App() {
     showBoard(loadBoard(store, partitionFor(modeRef.current, daily, configRef.current)));
     window.clearTimeout(copyTimer.current);
     setCopied(null);
+    setPaused(null);
     setScreen('attract');
-  }, [daily, store, setScreen, setDuel, saveTag, applyPending, setMode, showBoard]);
+  }, [daily, store, setScreen, setDuel, saveTag, applyPending, setMode, showBoard, setPaused]);
 
   const launchPlayState = useCallback(
     (m: PlayMode, seed: number, label: string, ghost: Ghost | null, feedText: string, feedTone: 'chalk' | 'amber' = 'chalk', rivalLabel = '#1') => {
@@ -843,9 +850,10 @@ export default function App() {
       window.clearTimeout(copyTimer.current);
       setCopied(null);
       lastActivity.current = performance.now();
+      setPaused(null);
       setScreen('playing');
     },
-    [daily, store, setScreen, setEntry, showBoard],
+    [daily, store, setScreen, setEntry, showBoard, setPaused],
   );
 
   const startDuel = useCallback(
@@ -1191,7 +1199,17 @@ export default function App() {
     const syncMotion = () => renderer.setReducedMotionPreference(!!motion?.matches);
     syncMotion();
     motion?.addEventListener?.('change', syncMotion);
-    const silenceHidden = () => { if (document.hidden) audioRef.current.silence(); };
+    const silenceHidden = () => {
+      if (document.hidden) {
+        audioRef.current.silence();
+        if (screenRef.current === 'playing') {
+          input.current.keys.clear();
+          input.current.fireMouse = false;
+          pads.current = idlePads();
+          setPaused('focus');
+        }
+      }
+    };
     document.addEventListener('visibilitychange', silenceHidden);
     rendererRef.current = renderer;
     const ro = new ResizeObserver(() => renderer.resize());
@@ -1293,9 +1311,13 @@ export default function App() {
         else if (pf.menuPressed.lock) saveTag();
       }
       const scr = screenRef.current;
+      const isPaused = scr === 'playing' && pausedRef.current !== null;
       const events: GameEvent[] = [];
       let steps = 0;
-      while (acc >= DT && steps < 6) {
+      if (isPaused) {
+        acc = 0;
+      }
+      while (!isPaused && acc >= DT && steps < 6) {
         acc -= DT;
         steps += 1;
         if (scr === 'results') continue;
@@ -1337,7 +1359,7 @@ export default function App() {
       renderer.consume(events);
       const audio = audioRef.current;
       const game = gameRef.current;
-      const audible = scr === 'playing' && !document.hidden;
+      const audible = scr === 'playing' && !document.hidden && !isPaused;
       audio.setTension(audible && game.phase === 'playing' ? game.act : null, game.t);
       if (audible) {
         for (const ev of events) audio.playEvent(ev);
@@ -1394,7 +1416,7 @@ export default function App() {
       audioRef.current.silence();
       rendererRef.current = null;
     };
-  }, [daily, store, goAttract, setMode, setScreen, setDuel, startMatch, saveTag, dial, setGhostOn, showBoard]);
+  }, [daily, store, goAttract, setMode, setScreen, setDuel, startMatch, saveTag, dial, setGhostOn, showBoard, setPaused]);
 
   // ---------------------------------------------------------------- keyboard
   useEffect(() => {
@@ -1436,7 +1458,21 @@ export default function App() {
         return;
       }
       // playing
+      if (pausedRef.current !== null) {
+        if (key === 'Escape') return goAttract();
+        if (key === 'Shift' || key === 'Control' || key === 'Alt' || key === 'Meta') return;
+        setPaused(null);
+        return;
+      }
       if (key === 'Escape') return goAttract();
+      if (key === 'p' && !e.repeat) {
+        audioRef.current.silence();
+        input.current.keys.clear();
+        input.current.fireMouse = false;
+        pads.current = idlePads();
+        setPaused('manual');
+        return;
+      }
       if (key === 'h') return e.repeat ? undefined : toggleGhost();
       // !repeat: a key still held from the drop-in must not throw an ability
       if (!e.repeat && (key === 'q' || key === ' ')) input.current.smokeQueued = true;
@@ -1452,6 +1488,10 @@ export default function App() {
       input.current.keys.clear();
       input.current.fireMouse = false;
       pads.current = idlePads();
+      if (screenRef.current === 'playing') {
+        audioRef.current.silence();
+        setPaused('focus');
+      }
     };
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
@@ -1461,7 +1501,7 @@ export default function App() {
       window.removeEventListener('keyup', onUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [goAttract, saveTag, setEntry, setGlide, setKiosk, setMode, startMatch, toggleA11y, toggleFullscreen, toggleGhost, toggleSfx]);
+  }, [goAttract, saveTag, setEntry, setGlide, setKiosk, setMode, startMatch, toggleA11y, toggleFullscreen, toggleGhost, toggleSfx, setPaused]);
 
   // ----------------------------------------------------------------- pointer
   /** A finger (or pen) while the thumb deck is up: it aims and fires instead of steering the cursor. */
@@ -1693,6 +1733,31 @@ export default function App() {
         onContextMenu={(e) => e.preventDefault()}
       >
         <canvas ref={canvasRef} className="view" />
+
+        {screen === 'playing' && pausedReason !== null && (
+          <div
+            className="pause-scrim"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Match paused"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              lastActivity.current = performance.now();
+              setPaused(null);
+            }}
+          >
+            <div className="pause-card">
+              <div className="pause-k">
+                {pausedReason === 'focus' ? 'BOOTH FOCUS SAFETY // AUTO-PAUSED' : 'MATCH PAUSED'}
+              </div>
+              <div className="pause-h">CLOCK FROZEN · {hud.remaining.toFixed(1)} SEC LEFT</div>
+              <div className="pause-cta">CLICK ARENA OR PRESS ANY KEY TO RESUME</div>
+              <div className="pause-sub">
+                <kbd>P</kbd> PAUSE / RESUME · <kbd>ESC</kbd> RETURN TO ATTRACT
+              </div>
+            </div>
+          </div>
+        )}
 
         {touchOn && screen === 'playing' && <TouchDeck pads={pads} hud={hud} onThumb={onThumb} onArenaTap={onArenaTap} />}
 
@@ -2095,7 +2160,7 @@ export default function App() {
           <Maximize size={14} />
           <kbd>F</kbd>
         </button>
-        <div className="dev">v3.11</div>
+        <div className="dev">v3.12</div>
       </footer>
     </div>
   );

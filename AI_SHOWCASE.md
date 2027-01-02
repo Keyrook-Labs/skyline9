@@ -1,6 +1,6 @@
 # One seed, two pilots, three screens
 
-**SKYLINE 9 // RELAY OVERRIDE v3.11.0 · Wave 32 · Category 3 Event Mini Game · $1,000 Best AI-Powered Workflow Story**
+**SKYLINE 9 // RELAY OVERRIDE v3.12.0 · Wave 36 · Category 3 Event Mini Game · $1,000 Best AI-Powered Workflow Story**
 
 A second player should be able to walk up to the booth, take the first player's controls, face the same waves, and beat a flight they just watched. The crowd should see the lead change. Staff should be able to prepare the next seed with the venue Wi-Fi off. Each of those promises gave the coding agent something concrete to prove.
 
@@ -103,4 +103,4 @@ The v3.6 polish makes `?screen=ops&demo=cup` self-contained for judging. An empt
 
 The Booth Suite on Attract opens **2P GHOST DUEL**, **4-FAN CUP OPS ↗** or **CROWD WALL ↗** in one click. The compact report header leaves room for the calibrated relay, combo, accuracy and survival meters. [Layout and meter tests](src/boothSuite.test.ts) · [Report screenshot](docs_dev/screenshot-results.png)
 
-The first MCP release added deterministic seed, QR, cup and readiness checks. Review connected the QR tool to the booth’s phone URL sanitizer and replaced example bracket scores with real engine runs. Wave 32 builds on that work by using the same tag-driven pilots for head-to-head races. [All six tools and inputs](README.md#junie-mcp-server)
+The first MCP release added deterministic seed, QR, cup and readiness checks. Review connected the QR tool to the booth’s phone URL sanitizer and replaced example bracket scores with real engine runs. Wave 36 adds focus-loss/manual booth auto-pause strictly in `src/App.tsx` (`0` bytes diff on `src/game/engine.ts`) plus `skyline9_seed_ladder` and `skyline9_ghost_split` (8 tools total). [All eight tools and inputs](README.md#junie-mcp-server)

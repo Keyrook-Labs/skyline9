@@ -1152,6 +1152,14 @@ html:has(.cab.is-touch) body { overscroll-behavior: none; }
 .duel-banner b { font-size: 12px; color: var(--chalk); }
 .duel-banner span:last-child { margin-left: auto; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
 
+/* Focus-loss / manual booth pause scrim (sharp cabinet rules, zero blur) */
+.pause-scrim { position: absolute; inset: 0; z-index: 28; display: grid; place-items: center; background: rgba(6, 10, 18, 0.84); cursor: pointer; }
+.pause-card { min-width: 360px; max-width: 520px; padding: 22px 26px; background: var(--panel); border: 1px solid var(--blue); border-top: 3px solid var(--amber); display: flex; flex-direction: column; gap: 10px; text-align: center; font-family: var(--mono); }
+.pause-k { font-size: 11px; letter-spacing: 0.16em; color: var(--amber); font-weight: 700; }
+.pause-h { font-family: var(--display); font-size: 24px; letter-spacing: 0.06em; color: var(--chalk); font-weight: 800; }
+.pause-cta { padding: 9px 14px; background: var(--blue); color: #050a14; font-size: 12px; font-weight: 800; letter-spacing: 0.12em; }
+.pause-sub { font-size: 11px; letter-spacing: 0.1em; color: var(--dim); }
+
 /* reduced motion: every blink holds steady */
 .is-a11y *,
 .is-a11y *::before { animation: none !important; transition: none !important; }

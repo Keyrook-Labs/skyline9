@@ -2642,7 +2642,7 @@ function auditTelemetry(result) {
 const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_INFO = {
 	name: "skyline9-mcp",
-	version: "3.11.0"
+	version: "3.12.0"
 };
 const TOOLS = [
 	{
@@ -2751,6 +2751,49 @@ const TOOLS = [
 			} },
 			additionalProperties: false
 		}
+	},
+	{
+		name: "skyline9_seed_ladder",
+		description: "Benchmark a primary booth seed alongside additional tournament candidate seeds through the 60 Hz engine and rank them by balance, relay safety, and score.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				seed: {
+					type: "string",
+					default: DEFAULT_SEED,
+					description: "Primary booth seed code."
+				},
+				extraSeeds: {
+					type: "array",
+					items: { type: "string" },
+					maxItems: 5,
+					description: "Optional extra seed codes to compare against the primary seed."
+				}
+			},
+			additionalProperties: false
+		}
+	},
+	{
+		name: "skyline9_ghost_split",
+		description: "Compare a pilot run against the booth autopilot or rival pilot at 1 Hz checkpoints (10s, 20s, 30s, 45s, 60s), reporting peak lead, peak deficit, and final margin.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				seed: {
+					type: "string",
+					default: DEFAULT_SEED
+				},
+				pilotTag: {
+					type: "string",
+					default: P1
+				},
+				rivalTag: {
+					type: "string",
+					description: "Optional second pilot tag; omit to race against the 60 Hz booth autopilot."
+				}
+			},
+			additionalProperties: false
+		}
 	}
 ];
 function executeTool(name, args = {}) {
@@ -2854,6 +2897,80 @@ function executeTool(name, args = {}) {
 		return {
 			numericSeed: config.seed,
 			...auditTelemetry(result)
+		};
+	}
+	if (name === "skyline9_seed_ladder") {
+		const primary = challengeConfig(args.seed);
+		const extras = Array.isArray(args.extraSeeds) ? args.extraSeeds.filter((s) => typeof s === "string" && s.trim().length > 0).slice(0, 5) : ["C9-BOOTH27", "RUN-00C0FFEE"];
+		const entries = [.../* @__PURE__ */ new Set([primary.seedLabel, ...extras.map((raw) => challengeConfig(raw).seedLabel)])].map((code) => {
+			const cfg = makeConfig(challengeConfig(code));
+			const { result } = simulate(cfg, botInput);
+			if (!result) throw new Error(`Simulation failed for seed ${code}.`);
+			const audit = auditTelemetry(result);
+			return {
+				seed: result.seedLabel,
+				numericSeed: cfg.seed,
+				score: result.score,
+				rank: result.rank,
+				survived: result.survived,
+				breaches: audit.breaches,
+				peakCombo: audit.peakCombo,
+				minAct3Relay: audit.acts[2]?.minRelay ?? null,
+				balanceVerdict: audit.balanceVerdict
+			};
+		});
+		const recommended = entries.find((e) => e.balanceVerdict === "TOURNAMENT_READY") ?? entries[0];
+		return {
+			seed: primary.seedLabel,
+			evaluatedCount: entries.length,
+			recommendedSeed: recommended.seed,
+			entries
+		};
+	}
+	if (name === "skyline9_ghost_split") {
+		const challenge = challengeConfig(args.seed);
+		const cfg = makeConfig(challenge);
+		const pilotTag = cleanDuelTag(args.pilotTag, P1);
+		const rivalTag = typeof args.rivalTag === "string" && args.rivalTag.trim() ? cleanDuelTag(args.rivalTag, P2) : null;
+		const pilotRun = simulate(cfg, fanPilot(pilotTag)).result;
+		const rivalRun = simulate(cfg, rivalTag ? fanPilot(rivalTag) : botInput).result;
+		if (!pilotRun || !rivalRun) throw new Error("Ghost split simulation failed.");
+		const pilotTrace = scoreTrace(pilotRun.timeline);
+		const rivalTrace = scoreTrace(rivalRun.timeline);
+		const checkpoints = [
+			10,
+			20,
+			30,
+			45,
+			60
+		].map((t) => {
+			const split = splitDelta(rivalTrace, t, pilotTrace[t] ?? pilotRun.score);
+			return {
+				sec: t,
+				pilotScore: pilotTrace[t] ?? pilotRun.score,
+				rivalScore: rivalTrace[t] ?? rivalRun.score,
+				delta: split.delta,
+				status: split.status
+			};
+		});
+		let peakLead = 0;
+		let peakDeficit = 0;
+		for (let t = 0; t < Math.min(pilotTrace.length, rivalTrace.length); t += 1) {
+			const diff = pilotTrace[t] - rivalTrace[t];
+			if (diff > peakLead) peakLead = diff;
+			if (diff < peakDeficit) peakDeficit = diff;
+		}
+		return {
+			seed: challenge.seedLabel,
+			numericSeed: challenge.seed,
+			pilotTag,
+			rivalLabel: rivalTag ?? "AUTOPILOT",
+			pilotScore: pilotRun.score,
+			rivalScore: rivalRun.score,
+			finalMargin: pilotRun.score - rivalRun.score,
+			peakLead,
+			peakDeficit,
+			checkpoints
 		};
 	}
 	throw new Error(`Unknown MCP tool: ${name}`);

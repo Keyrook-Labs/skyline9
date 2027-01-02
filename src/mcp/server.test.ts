@@ -14,12 +14,14 @@ const names = [
   'skyline9_booth_readiness',
   'skyline9_duel_simulate',
   'skyline9_telemetry_audit',
+  'skyline9_seed_ladder',
+  'skyline9_ghost_split',
 ];
 
 describe('SKYLINE 9 JetBrains Junie MCP Server', () => {
-  it('initializes v3.11.0 and advertises all six tools and their defaults', () => {
+  it('initializes v3.12.0 and advertises all eight tools and their defaults', () => {
     expect(handleMcpRequest({ id: 1, method: 'initialize' })).toMatchObject({
-      id: 1, result: { serverInfo: { name: 'skyline9-mcp', version: '3.11.0' }, capabilities: { tools: {} } },
+      id: 1, result: { serverInfo: { name: 'skyline9-mcp', version: '3.12.0' }, capabilities: { tools: {} } },
     });
     const list = handleMcpRequest({ id: 2, method: 'tools/list' }) as { result: { tools: typeof TOOLS } };
     expect(list.result.tools.map((t) => t.name)).toEqual(names);
@@ -216,7 +218,7 @@ describe('bundled Junie stdio server', () => {
     expect(imports.map((m) => m[1])).toEqual(['node:readline']);
   });
 
-  it('answers initialize, list and all six calls exactly like the TypeScript source in one live process', () => {
+  it('answers initialize, list and all eight calls exactly like the TypeScript source in one live process', () => {
     const requests = [
       { jsonrpc: '2.0', id: 1, method: 'initialize' },
       { jsonrpc: '2.0', method: 'notifications/initialized' },
@@ -224,23 +226,45 @@ describe('bundled Junie stdio server', () => {
       ...names.map((name, i) => ({
         jsonrpc: '2.0', id: 3 + i, method: 'tools/call', params: { name, arguments: { seed: ' c9-gdc27! ' } },
       })),
-      { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'missing' } },
-      { jsonrpc: '2.0', id: 10, method: 'ping' },
+      { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'missing' } },
+      { jsonrpc: '2.0', id: 12, method: 'ping' },
     ];
     const child = spawnSync(process.execPath, [script], {
-      input: requests.map((req) => JSON.stringify(req)).join('\r\n') + '\r\n', encoding: 'utf8', timeout: 20_000,
+      input: requests.map((req) => JSON.stringify(req)).join('\r\n') + '\r\n', encoding: 'utf8', timeout: 25_000,
     });
     expect(child.error).toBeUndefined();
     expect(child.stderr).toBe('');
     expect(child.status).toBe(0);
     const replies = child.stdout.trim().split('\n').map((line) => JSON.parse(line));
     expect(replies).toEqual(requests.map(handleMcpRequest).filter(Boolean));
-    expect(replies[1].result.tools).toHaveLength(6);
-    for (const reply of replies.slice(2, 8)) {
+    expect(replies[1].result.tools).toHaveLength(8);
+    for (const reply of replies.slice(2, 10)) {
       expect(reply.result.isError).toBe(false);
       expect(JSON.parse(reply.result.content[0].text).seed).toBe('C9-GDC27');
     }
-    expect(replies[8].result.isError).toBe(true);
-    expect(replies[9]).toEqual({ jsonrpc: '2.0', id: 10, result: {} });
+    expect(replies[10].result.isError).toBe(true);
+    expect(replies[11]).toEqual({ jsonrpc: '2.0', id: 12, result: {} });
+  }, 25_000);
+
+  it('benchmarks seed ladders and computes 1 Hz ghost split checkpoints', () => {
+    const ladder = executeTool('skyline9_seed_ladder', { seed: 'C9-GDC27', extraSeeds: ['RUN-00C0FFEE'] }) as {
+      seed: string;
+      evaluatedCount: number;
+      recommendedSeed: string;
+      entries: Array<{ seed: string; balanceVerdict: string }>;
+    };
+    expect(ladder.seed).toBe('C9-GDC27');
+    expect(ladder.evaluatedCount).toBe(2);
+    expect(ladder.entries[0].balanceVerdict).toBe('TOURNAMENT_READY');
+    expect(ladder.recommendedSeed).toBe('C9-GDC27');
+
+    const split = executeTool('skyline9_ghost_split', { seed: 'C9-GDC27', pilotTag: 'C9B', rivalTag: 'C9A' }) as {
+      seed: string;
+      finalMargin: number;
+      checkpoints: Array<{ sec: number; delta: number }>;
+    };
+    expect(split.seed).toBe('C9-GDC27');
+    expect(split.finalMargin).toBe(5685);
+    expect(split.checkpoints.map((c) => c.sec)).toEqual([10, 20, 30, 45, 60]);
   }, 20_000);
 });
