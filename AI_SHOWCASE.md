@@ -6,20 +6,28 @@ A second player should be able to walk up to the booth, take the first player's 
 
 This case study is our entry for the **$1,000 Best AI-Powered Workflow Story** bonus. It follows the December 29 update's request for prompts, catches, and decisions from the build. [Tell Your AI Story](https://cloud9.devpost.com/updates/47942-tell-your-ai-story) · [Official rules](https://cloud9.devpost.com/rules)
 
+## Real Moments · Prompt That Worked, Bug Caught & Change Rejected (v3.12.0)
+
+![Live WebStorm/Rider and JetBrains Junie 8-tool stdio MCP proof running skyline9_seed_ladder with 0 bytes diff on src/game/engine.ts](docs_dev/mcp-proof-v312.png)
+
+- **Prompt that worked:** Enforcing a hard **`0` bytes diff lock on `src/game/engine.ts`** across every Wave 14–36 presentation, 4-Fan Mini-Cup, Focus-Loss Booth Auto-Pause (`src/App.tsx`), and **8-tool Junie MCP** addition — verified on every run by `git diff HEAD -- src/game/engine.ts | wc -c` (`0`) and `307/307` Vitest tests.
+- **Bug our verification caught:** Running `skyline9_duel_simulate` with `C9B → KAI` exposed that KAI beat P1's total only via end-of-match finish bonuses (never taking a live mid-run lead), which would have fired a false `LEAD TAKEN` crowd crown if computed from final score alone. Wiring the wall's live 1 Hz split check fixed the banner cleanly.
+- **Change we rejected and why:** Rejected driving spawn timing from `Date.now()` / animation frames and rejected CDN fonts or external audio URLs — guaranteeing 100% deterministic 60 Hz replays and offline zero-Wi-Fi 3-screen booth operation at GDC.
+
 ## JetBrains Tool Matrix & Verification Pipeline
 
 | JetBrains Tool | Repository evidence | Role in SKYLINE 9 |
 | --- | --- | --- |
 | **WebStorm / Rider / IntelliJ IDEA** | [`.idea/runConfigurations/`](.idea/runConfigurations/) (`Dev_Server`, `Run_Tests`, `Build_Pages`, `SKYLINE9_MCP_Server`) + [`.idea/inspectionProfiles/Project_Default.xml`](.idea/inspectionProfiles/Project_Default.xml) | Strict `tsc --strict` verification, Vitest gutter runners, MCP server launcher, and offline GitHub Pages bundle checks. |
-| **Junie (AI Coding Agent) & MCP Server** | [`.junie/guidelines.md`](.junie/guidelines.md) + [`.junie/mcp/mcp.json`](.junie/mcp/mcp.json) + [`scripts/skyline9-mcp.mjs`](scripts/skyline9-mcp.mjs) | Six local tools rehearse seed, QR, bracket, preflight, duel and telemetry checks. A Node subprocess verifies the same responses that Junie receives over stdio. |
+| **Junie (AI Coding Agent) & MCP Server** | [`.junie/guidelines.md`](.junie/guidelines.md) + [`.junie/mcp/mcp.json`](.junie/mcp/mcp.json) + [`scripts/skyline9-mcp.mjs`](scripts/skyline9-mcp.mjs) | Eight local tools rehearse seed, QR, bracket, preflight, duel, telemetry, seed-ladder and ghost-split checks. A Node subprocess verifies the same responses that Junie receives over stdio. |
 | **JetBrains Air** | [`docs_dev/JETBRAINS_AI_WORKFLOW.md`](docs_dev/JETBRAINS_AI_WORKFLOW.md) | Split kiosk/renderer presentation, Staff Ops 4-Fan Mini-Cup bracket, and Crowd Wall `BroadcastChannel` sync across parallel reviewable sessions. |
 
 ```mermaid
 flowchart LR
-  J["Junie guidelines + 6 MCP tools"] --> A["JetBrains Air Parallel Streams"]
-  A --> K["Kiosk Canvas, Micro-Meters & Booth Suite Launcher (0B engine.ts diff)"]
+  J["Junie guidelines + 8 MCP tools"] --> A["JetBrains Air Parallel Streams"]
+  A --> K["Kiosk Canvas, Auto-Pause & Booth Suite Launcher (0B engine.ts diff)"]
   A --> B["3-Screen BroadcastChannel Sync & 4-Fan Mini-Cup Ops"]
-  K --> V["306/306 Vitest + Reed-Solomon QR Proof + 1280×800 Kiosk QA"]
+  K --> V["307/307 Vitest + Reed-Solomon QR Proof + 1280×800 Kiosk QA"]
   B --> V
 ```
 
@@ -43,7 +51,7 @@ The other five tools let a reviewer follow the same seed through the booth.
 - `skyline9_verify_qr` returns the sanitized URL and encoded QR dimensions. `skyline9_cup_bracket` runs four tag-driven pilots through the two semifinals and final.
 - `skyline9_telemetry_audit` breaks the 60 elapsed seconds into 20, 25 and 15 samples. Act III’s weakest relay reached 37.3% while mean integrity was 61.53%. The pilot peaked at 83 combo, collected three Overdrive cores and made six parries (two lock breaks, three flash cracks, one jam cut). The fastest lock break landed at 24.9 s. A complete, survived trace with consistent event totals and no breaches earned `TOURNAMENT_READY`. Repeat with `TEST29` to see one breach and `REVIEW_REQUIRED`.
 
-**Reproduction.** Run `npm run build:mcp` and `npm test`. Wave 32 passed **306/306 tests across 6 files**, including [17 MCP tests](src/mcp/server.test.ts). The tests compare repeated scores, events, telemetry and flight, then send all six calls to the [standalone server](scripts/skyline9-mcp.mjs) and compare the replies with the [TypeScript implementation](src/mcp/server.ts). The engine diff measured **0 bytes** with `git diff HEAD -- src/game/engine.ts | wc -c`.
+**Reproduction.** Run `npm run build:mcp` and `npm test`. Wave 36 passed **307/307 tests across 6 files**, including [18 MCP tests](src/mcp/server.test.ts). The tests compare repeated scores, events, telemetry and flight, then send all eight calls to the [standalone server](scripts/skyline9-mcp.mjs) and compare the replies with the [TypeScript implementation](src/mcp/server.ts). The engine diff measured **0 bytes** with `git diff HEAD -- src/game/engine.ts | wc -c`.
 
 ## The prompts we worked from
 

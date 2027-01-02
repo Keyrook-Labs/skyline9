@@ -28,7 +28,7 @@ All names, units, shapes and sounds are original. The project uses no third-part
 
 ## Junie MCP server
 
-Wave 32 adds a same-seed duel and an act-by-act telemetry audit to the four existing tools. In WebStorm or Rider with Node support, use [Junie’s project configuration](.junie/mcp/mcp.json). The [shared Node run configuration](.idea/runConfigurations/SKYLINE9_MCP_Server.xml) launches the same executable from the repository root. The [standalone bundle](scripts/skyline9-mcp.mjs) uses only Node built-ins and reads one JSON-RPC 2.0 request per line on stdin.
+Wave 36 expands Junie's stdio server to **8 live booth-engineering tools** (adding tournament seed-ladder benchmarking and 1 Hz ghost split analysis alongside same-seed duels and act-by-act telemetry audits) and adds **Focus-Loss & Manual Booth Auto-Pause** (`P` / `window.blur` / `visibilitychange`) strictly inside `src/App.tsx` (`0` bytes diff on `src/game/engine.ts`). In WebStorm or Rider with Node support, use [Junie’s project configuration](.junie/mcp/mcp.json). The [shared Node run configuration](.idea/runConfigurations/SKYLINE9_MCP_Server.xml) launches the same executable from the repository root. The [standalone bundle](scripts/skyline9-mcp.mjs) uses only Node built-ins and reads one JSON-RPC 2.0 request per line on stdin.
 
 Every tool takes an optional string `seed` (default `C9-GDC27`). The challenge parser retains up to 16 letters, digits and hyphens, uppercases the result and recognizes raw replay codes such as `RUN-00C0FFEE`.
 
@@ -40,6 +40,8 @@ Every tool takes an optional string `seed` (default `C9-GDC27`). The challenge p
 | `skyline9_booth_readiness` | `event` (GDC 2027) | Compares score, rank and relays held across two runs, encodes the QR and seeds a three-match bracket. |
 | `skyline9_duel_simulate` | `p1Tag` (C9A), `p2Tag` (C9B) | Both scores, winner, margin, first ghost lead, live crown and exact souvenir stamp. A tied duel has a null winner. |
 | `skyline9_telemetry_audit` | — | Minimum and mean relay integrity per act, peak combo, Overdrive pickups, parries by type, breaches and timestamped clutch highlights. |
+| `skyline9_seed_ladder` | Optional `seeds` array | Multi-seed 60 Hz deterministic tournament balance benchmark and recommended booth seed (`TOURNAMENT_READY`). |
+| `skyline9_ghost_split` | Optional `p1Tag`, `p2Tag` | 1 Hz ghost split checkpoints at 10/20/30/45/60s, peak lead/deficit and final duel margin. |
 
 **Try a lead change.** Ask Junie to call `skyline9_duel_simulate` twice, first with defaults and then with the tags reversed. The first positive split against P1’s 1 Hz trace moves from 35 s to 5 s. The reverse run never beats P1’s posted total during play, so `crownBannerTriggered` is false. An uninterrupted tie returns `null` for `overtakeTimeSec`. The [duel preview](https://keyrook-labs.github.io/skyline9/?preview=duel) illustrates the card layout with its own preview pilots.
 
